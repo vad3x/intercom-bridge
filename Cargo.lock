@@ -2751,7 +2751,9 @@ dependencies = [
 name = "intercom-adapter-matter"
 version = "2.0.0"
 dependencies = [
+ "critical-section",
  "edf-matter",
+ "embassy-executor",
  "embassy-futures",
  "embassy-sync 0.8.0",
  "embassy-time",

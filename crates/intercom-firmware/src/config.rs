@@ -98,6 +98,16 @@ pub const DOOR_DURATION_KEY: u16 = 0x1001;
 #[allow(dead_code)]
 pub const DEFAULT_DOOR_DURATION_SEC: u32 = intercom_core::config::DEFAULT_DOOR_UNLOCK_DURATION_SEC;
 
+/// Transmit queue depth configured on `esp_radio::wifi::ControllerConfig` (default is 3).
+pub const WIFI_TX_QUEUE_SIZE: usize = edf_matter::DEFAULT_WIFI_TX_QUEUE_SIZE;
+
+/// Seconds a commissioned device may remain without link+IPv4 before rebooting.
+pub const OFFLINE_RECOVERY_TIMEOUT_SECS: u64 =
+    edf_core::offline_watchdog::DEFAULT_OFFLINE_RECOVERY_TIMEOUT_SECS;
+
+/// Poll interval in seconds for the offline recovery watchdog.
+pub const OFFLINE_RECOVERY_POLL_SECS: u64 = edf_core::offline_watchdog::DEFAULT_WATCHDOG_POLL_SECS;
+
 // ============================================================================
 // Memory & Logging Configuration
 // ============================================================================
@@ -531,3 +541,14 @@ impl S3FlashLayout {
 pub const S3_ACTIVE_LAYOUT: S3FlashLayout = S3FlashLayout::factory_only_4mb();
 #[cfg(all(feature = "esp32s3", not(feature = "flash-4mb")))]
 pub const S3_ACTIVE_LAYOUT: S3FlashLayout = S3FlashLayout::dual_bank_8mb();
+
+#[cfg(test)]
+mod wifi_recovery_config {
+    use super::{OFFLINE_RECOVERY_TIMEOUT_SECS, WIFI_TX_QUEUE_SIZE};
+
+    #[test]
+    fn defines_wifi_tx_queue_headroom_and_offline_recovery_timeout_constants() {
+        assert!(WIFI_TX_QUEUE_SIZE >= 16);
+        assert_eq!(OFFLINE_RECOVERY_TIMEOUT_SECS, 300);
+    }
+}

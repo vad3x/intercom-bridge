@@ -386,12 +386,27 @@ async fn main(spawner: Spawner) {
         media_future.await;
     };
 
+    let offline_watchdog_future = edf_core::offline_watchdog::run_offline_watchdog(
+        || readiness.is_paired(),
+        || stack.is_link_up() && stack.config_v4().is_some(),
+        &FirmwareResetDriver,
+        edf_core::offline_watchdog::OfflineWatchdogConfig {
+            timeout_secs: config::OFFLINE_RECOVERY_TIMEOUT_SECS,
+            poll_interval_secs: config::OFFLINE_RECOVERY_POLL_SECS,
+        },
+    );
+
     embassy_futures::join::join5(
         app_future,
         matter_future,
         led_future,
         http_future,
-        embassy_futures::join::join3(audio_input_future, webrtc_future, diag_future),
+        embassy_futures::join::join4(
+            audio_input_future,
+            webrtc_future,
+            diag_future,
+            offline_watchdog_future,
+        ),
     )
     .await;
 }

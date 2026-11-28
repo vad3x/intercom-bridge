@@ -12,12 +12,15 @@
 #![allow(async_fn_in_trait)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod access_control;
 mod audio_doorbell;
 mod chime_handler;
 pub mod commissioning;
 pub mod config;
+#[cfg(target_os = "none")]
 mod controller;
 mod door_lock;
 mod doorbell_switch;
@@ -36,10 +39,13 @@ pub use commissioning::{
     derive_intercom_identity, DeviceIdentity, IdentityError, HOSTNAME_PREFIX, SERIAL_PREFIX,
 };
 pub use config::{AUDIO_DOORBELL_ENDPOINT_ID, DOOR_LOCK_ENDPOINT_ID, MATTER_ECOSYSTEM};
+#[cfg(target_os = "none")]
 pub use controller::MatterStackStorage;
+#[cfg(target_os = "none")]
 pub use controller::{DeviceInfo, MatterController, MatterControllerConfig, MatterWirelessDriver};
 pub use door_lock::{IntercomDoorLock, IntercomDoorLockConfig};
 pub use doorbell_switch::IntercomDoorbellSwitch;
+pub use edf_matter::timed_net_ctl::{TimedNetCtl, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SCAN_TIMEOUT};
 pub use rand_core;
 pub use readiness::ClusterReadinessBarrier;
 pub use rs_matter::dm::clusters::app::webrtc_prov::WebRtcError;
