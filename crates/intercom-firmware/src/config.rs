@@ -90,6 +90,16 @@ pub const LAST_FAILURE_KEY: u16 = 0x1002;
 #[allow(dead_code)]
 pub const DEFAULT_DOOR_DURATION_SEC: u32 = intercom_core::config::DEFAULT_DOOR_UNLOCK_DURATION_SEC;
 
+/// Transmit queue depth configured on `esp_radio::wifi::ControllerConfig` (default is 3).
+pub const WIFI_TX_QUEUE_SIZE: usize = edf_matter::DEFAULT_WIFI_TX_QUEUE_SIZE;
+
+/// Seconds a commissioned device may remain without link+IPv4 before rebooting.
+pub const OFFLINE_RECOVERY_TIMEOUT_SECS: u64 =
+    edf_core::offline_watchdog::DEFAULT_OFFLINE_RECOVERY_TIMEOUT_SECS;
+
+/// Poll interval in seconds for the offline recovery watchdog.
+pub const OFFLINE_RECOVERY_POLL_SECS: u64 = edf_core::offline_watchdog::DEFAULT_WATCHDOG_POLL_SECS;
+
 // ============================================================================
 // Memory & Logging Configuration
 // ============================================================================

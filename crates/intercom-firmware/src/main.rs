@@ -271,6 +271,16 @@ mod firmware {
             has_last_failure,
         );
 
+        let offline_watchdog_future = edf_core::offline_watchdog::run_offline_watchdog(
+            || readiness.is_paired(),
+            || hw.enet_stack.is_link_up() && hw.enet_stack.config_v4().is_some(),
+            &FirmwareResetDriver,
+            edf_core::offline_watchdog::OfflineWatchdogConfig {
+                timeout_secs: config::OFFLINE_RECOVERY_TIMEOUT_SECS,
+                poll_interval_secs: config::OFFLINE_RECOVERY_POLL_SECS,
+            },
+        );
+
         info!("Matter Controller Running");
 
         embassy_futures::join::join5(
@@ -278,7 +288,7 @@ mod firmware {
             matter_future,
             led_future,
             http_future,
-            diag_future,
+            embassy_futures::join::join(diag_future, offline_watchdog_future),
         )
         .await;
     }

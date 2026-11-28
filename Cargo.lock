@@ -2602,6 +2602,7 @@ version = "1.0.0"
 dependencies = [
  "critical-section",
  "edf-build",
+ "edf-core",
  "edf-diag",
  "edf-gpio",
  "edf-logger",

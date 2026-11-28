@@ -20,6 +20,7 @@ dummy-persist = []
 
 [dependencies]
 intercom-core = { path = "../intercom-core" }
+edf-core = { workspace = true }
 edf-ota = { workspace = true, features = ["esp32c6"] }
 edf-diag = { workspace = true }
 edf-logger = { workspace = true }
