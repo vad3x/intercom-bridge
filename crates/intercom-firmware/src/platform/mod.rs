@@ -50,10 +50,7 @@ pub struct PlatformDrivers<P> {
     pub peripherals: P,
 }
 
-/// Validate a DHCPv4 Option 12 hostname for `embassy_net::Stack::set_hostname` (non-empty, <= 63 bytes).
-pub fn sanitize_dhcp_hostname(hostname: &str) -> Option<&str> {
-    (!hostname.is_empty() && hostname.len() <= 63).then_some(hostname)
-}
+pub use edf_matter::sanitize_dhcp_hostname;
 
 /// Consume the latest shared call and lifecycle state updates for an audio worker.
 pub fn take_audio_state_updates(
@@ -653,16 +650,6 @@ mod tests {
         SystemStateSender, SystemStateWatch,
     };
     use intercom_core::ports::IntercomReporter;
-
-    #[test]
-    fn sanitize_dhcp_hostname_accepts_valid_names_and_rejects_invalid() {
-        assert_eq!(
-            super::sanitize_dhcp_hostname("intercom-bridge"),
-            Some("intercom-bridge")
-        );
-        assert_eq!(super::sanitize_dhcp_hostname(""), None);
-        assert_eq!(super::sanitize_dhcp_hostname(&"a".repeat(64)), None);
-    }
 
     #[test]
     fn reclaimed_cell_initializes_value_in_shared_platform_module() {

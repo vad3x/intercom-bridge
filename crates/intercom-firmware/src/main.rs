@@ -326,8 +326,6 @@ async fn main(spawner: Spawner) {
     ));
     let led_future = hw.indicator.run(state_receiver);
     let http_future = async {
-        platform::mark_running_slot_valid();
-
         let http_config = HttpServerConfig {
             port: config::HTTP_PORT,
             tarpit_delay: config::HTTP_TARPIT_DELAY,
@@ -363,7 +361,18 @@ async fn main(spawner: Spawner) {
         .with_webrtc_session(webrtc_session_handle)
         .with_debug_webrtc_signaling(&webrtc_signaling)
         .with_last_failure_handlers(read_last_failure_bytes, clear_persisted_last_failure);
-        http_server.run().await;
+
+        let confirm_slot_future = async {
+            #[cfg(not(feature = "ota-disabled"))]
+            edf_ota::bootloader::confirm_slot_when_ready(
+                || iface.is_link_up() && iface.is_config_v4_up(),
+                embassy_time::Duration::from_secs(5),
+            )
+            .await;
+            #[cfg(feature = "ota-disabled")]
+            platform::mark_running_slot_valid();
+        };
+        embassy_futures::join::join(http_server.run(), confirm_slot_future).await;
     };
 
     info!("Matter Controller Running");
@@ -380,20 +389,7 @@ async fn main(spawner: Spawner) {
 
     let webrtc_future = async {
         iface.wait_config_up().await;
-        let current_ipv4 = || {
-            if let Some(lease) = iface.dhcpv4_lease() {
-                return Some(lease.address.address().octets());
-            }
-            iface
-                .ip_addrs()
-                .iter()
-                .find_map(|a| match a.cidr.address() {
-                    rs_matter_embassy::enet::net::wire::IpAddr::V4(v4) if !v4.is_unspecified() => {
-                        Some(v4.octets())
-                    }
-                    _ => None,
-                })
-        };
+        let current_ipv4 = || edf_diag::iface_ipv4(iface);
         loop {
             if let Some(octets) = current_ipv4() {
                 intercom_firmware::hardware_info::set_cached_ip_address(Some(octets));
