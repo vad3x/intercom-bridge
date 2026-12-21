@@ -250,12 +250,6 @@ mod firmware {
         ));
         let led_future = hw.indicator.run(state_receiver);
         let http_future = async {
-            if let Err(e) = edf_ota::bootloader::mark_running_slot_valid() {
-                warn!("Failed to mark running slot valid: {:?}", e);
-            } else {
-                info!("Running firmware slot confirmed valid (rollback watchdog cancelled)");
-            }
-
             let http_config = HttpServerConfig {
                 port: config::HTTP_PORT,
                 tarpit_delay: config::HTTP_TARPIT_DELAY,
@@ -282,7 +276,23 @@ mod firmware {
                 read_last_failure_bytes,
                 reset::clear_persisted_last_failure,
             );
-            http_server.run().await;
+
+            let confirm_slot_future = async {
+                loop {
+                    if hw.enet_iface.is_link_up() && hw.enet_iface.is_config_v4_up() {
+                        break;
+                    }
+                    embassy_time::Timer::after_secs(1).await;
+                }
+                embassy_time::Timer::after_secs(5).await;
+                if let Err(e) = edf_ota::bootloader::mark_running_slot_valid() {
+                    warn!("Failed to mark running slot valid: {:?}", e);
+                } else {
+                    info!("Running firmware slot confirmed valid (rollback watchdog cancelled)");
+                }
+            };
+
+            embassy_futures::join::join(http_server.run(), confirm_slot_future).await;
         };
 
         let diag_future = edf_diag::run_diag_monitor(

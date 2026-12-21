@@ -104,8 +104,10 @@ pub const OFFLINE_RECOVERY_POLL_SECS: u64 = edf_core::offline_watchdog::DEFAULT_
 // Memory & Logging Configuration
 // ============================================================================
 
-/// Total heap size allocated to the esp-alloc runtime (210 KiB).
-pub const HEAP_SIZE: usize = 210 * 1024;
+/// Total heap size allocated to the esp-alloc runtime (140 KiB).
+///
+/// Sized to keep `.stack` >= 80 KiB alongside `StaticPool<1514, 16>` and `STACK_CELL`.
+pub const HEAP_SIZE: usize = 140 * 1024;
 
 /// Global in-memory log ring buffer capacity (6 KiB).
 pub const LOG_BUFFER_CAPACITY: usize = 6144;
