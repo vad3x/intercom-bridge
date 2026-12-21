@@ -21,7 +21,7 @@ mod firmware {
 
     use embassy_executor::Spawner;
     use esp_backtrace as _;
-    use log::{info, warn};
+    use log::info;
     use static_cell::StaticCell;
 
     #[cfg(feature = "dummy-persist")]
@@ -277,20 +277,10 @@ mod firmware {
                 reset::clear_persisted_last_failure,
             );
 
-            let confirm_slot_future = async {
-                loop {
-                    if hw.enet_iface.is_link_up() && hw.enet_iface.is_config_v4_up() {
-                        break;
-                    }
-                    embassy_time::Timer::after_secs(1).await;
-                }
-                embassy_time::Timer::after_secs(5).await;
-                if let Err(e) = edf_ota::bootloader::mark_running_slot_valid() {
-                    warn!("Failed to mark running slot valid: {:?}", e);
-                } else {
-                    info!("Running firmware slot confirmed valid (rollback watchdog cancelled)");
-                }
-            };
+            let confirm_slot_future = edf_ota::bootloader::confirm_slot_when_ready(
+                || hw.enet_iface.is_link_up() && hw.enet_iface.is_config_v4_up(),
+                embassy_time::Duration::from_secs(5),
+            );
 
             embassy_futures::join::join(http_server.run(), confirm_slot_future).await;
         };
