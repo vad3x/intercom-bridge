@@ -7,13 +7,14 @@ edition = "2021"
 edf-core = { workspace = true }
 edf-http-diagnostics = { workspace = true }
 edf-http-ota = { workspace = true }
-embassy-net = { workspace = true, features = ["tcp", "proto-ipv4", "medium-ethernet"] }
+embassy-futures = { workspace = true }
+embassy-net = { workspace = true, features = ["tcp", "tcp-listener", "ipv4", "medium-ethernet"] }
 embassy-time = { workspace = true }
 intercom-core = { path = "../intercom-core" }
 log = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde-json-core = { workspace = true }
-picoserve = { workspace = true, default-features = false, features = ["embassy", "alloc", "log"] }
+picoserve = { workspace = true, default-features = false, features = ["alloc", "log"] }
 
 [build-dependencies]
 flate2 = { workspace = true }

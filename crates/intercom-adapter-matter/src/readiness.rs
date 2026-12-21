@@ -112,6 +112,20 @@ impl ClusterReadinessBarrier {
     pub fn is_ready(&self) -> bool {
         self.inner.is_ready()
     }
+
+    /// Non-blocking check returning `false` if paired and a singleton Matter transport buffer is locked.
+    pub fn is_transport_healthy(&self) -> bool {
+        if !self.is_paired() {
+            return true;
+        }
+        let ptr = self.matter.load(Ordering::Acquire);
+        if ptr.is_null() {
+            return true;
+        }
+        // SAFETY: `attach_matter` stores a `'static` reference to the initialized Matter stack.
+        let matter = unsafe { &*ptr };
+        edf_matter::is_matter_transport_free(matter)
+    }
 }
 
 impl EcosystemInfoDriver for ClusterReadinessBarrier {

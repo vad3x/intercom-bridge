@@ -11,6 +11,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod config;
+pub mod picoserve_runtime;
 pub mod router;
 pub mod server;
 
