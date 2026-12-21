@@ -1,7 +1,7 @@
 //! ICE-Lite STUN Binding Request authentication and response construction.
 
 use crc32fast::Hasher as Crc32Hasher;
-use embassy_net::{IpAddress, IpEndpoint};
+use embassy_net::wire::{IpAddr, SocketAddr};
 use heapless::String;
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
@@ -29,7 +29,7 @@ pub struct IceLiteAgent {
     local_ufrag: String<256>,
     remote_ufrag: String<256>,
     local_pwd: String<256>,
-    verified_peer: Option<IpEndpoint>,
+    verified_peer: Option<SocketAddr>,
 }
 
 impl IceLiteAgent {
@@ -62,14 +62,14 @@ impl IceLiteAgent {
         })
     }
 
-    pub const fn verified_peer_addr(&self) -> Option<IpEndpoint> {
+    pub const fn verified_peer_addr(&self) -> Option<SocketAddr> {
         self.verified_peer
     }
 
     pub fn handle_stun_binding_request(
         &mut self,
         packet: &[u8],
-        remote: IpEndpoint,
+        remote: SocketAddr,
         output: &mut [u8; 128],
     ) -> Option<usize> {
         let (username, integrity_offset, integrity, fingerprint_offset, fingerprint, nominated) =
@@ -252,7 +252,7 @@ fn verify_fingerprint(packet: &[u8], fingerprint_offset: usize, expected: &[u8])
 fn write_binding_success(
     output: &mut [u8; 128],
     transaction_id: &[u8],
-    remote: IpEndpoint,
+    remote: SocketAddr,
     password: &[u8],
 ) -> Option<usize> {
     if transaction_id.len() != 12 {
@@ -264,14 +264,14 @@ fn write_binding_success(
     output[8..20].copy_from_slice(transaction_id);
 
     let (address_family, address_length) = match remote.addr {
-        IpAddress::Ipv4(address) => {
+        IpAddr::V4(address) => {
             let octets = address.octets();
             for index in 0..4 {
                 output[28 + index] = octets[index] ^ STUN_MAGIC_COOKIE.to_be_bytes()[index];
             }
             (0x01, 4)
         }
-        IpAddress::Ipv6(address) => {
+        IpAddr::V6(address) => {
             let octets = address.octets();
             let mut mask = [0u8; 16];
             mask[..4].copy_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
@@ -322,7 +322,7 @@ fn write_binding_success(
 mod tests {
     use super::IceLiteAgent;
     use crc32fast::Hasher as Crc32Hasher;
-    use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Ipv6Address};
+    use embassy_net::wire::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use hmac::{Hmac, Mac};
     use sha1::Sha1;
     use std::vec;
@@ -409,7 +409,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 44)), 54_321);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 44)), 54_321);
         let packet = binding_request(b"loca:peer", b"localpassword0123456789", false);
         let mut response = [0u8; 128];
 
@@ -440,7 +440,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(198, 51, 100, 9)), 9_999);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)), 9_999);
         let packet = binding_request(b"loca:peer", b"localpassword0123456789", true);
         let mut response = [0u8; 128];
 
@@ -457,7 +457,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(203, 0, 113, 4)), 40_000);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 4)), 40_000);
         let packet = binding_request(b"other:peer", b"localpassword0123456789", false);
         let mut response = [0u8; 128];
 
@@ -474,7 +474,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(203, 0, 113, 4)), 40_000);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 4)), 40_000);
         let packet = binding_request(b"loca:other", b"localpassword0123456789", false);
         let mut response = [0u8; 128];
 
@@ -491,8 +491,8 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(
-            IpAddress::Ipv6(Ipv6Address::new(0x2001, 0xdb8, 1, 2, 3, 4, 5, 6)),
+        let remote = SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 3, 4, 5, 6)),
             12_345,
         );
         let packet = binding_request(b"loca:peer", b"localpassword0123456789", false);
@@ -523,7 +523,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 1)), 30_000);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 30_000);
         let mut packet = binding_request(b"loca:peer", b"localpassword0123456789", false);
         let last = packet.len() - 1;
         packet[last] ^= 1;
@@ -542,7 +542,7 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let remote = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 8)), 20_000);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8)), 20_000);
         let packet = binding_request_with_ice_attributes(
             b"loca:peer",
             b"localpassword0123456789",
@@ -567,8 +567,8 @@ mod tests {
         // Arrange
         let mut agent =
             IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-        let selected = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 8)), 20_000);
-        let other = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 9)), 20_001);
+        let selected = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8)), 20_000);
+        let other = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9)), 20_001);
         let nomination = binding_request(b"loca:peer", b"localpassword0123456789", false);
         let non_nominated = binding_request_with_ice_attributes(
             b"loca:peer",
@@ -644,8 +644,7 @@ mod tests {
             .map(|packet| {
                 let mut agent =
                     IceLiteAgent::new("loca", "peer", "localpassword0123456789").expect("agent");
-                let remote =
-                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 10)), 20_002);
+                let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 20_002);
                 let mut response = [0u8; 128];
                 let result = agent.handle_stun_binding_request(packet, remote, &mut response);
                 (result, agent.verified_peer_addr())

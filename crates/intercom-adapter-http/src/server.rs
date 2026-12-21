@@ -5,8 +5,11 @@
 //! domain actions, and firmware OTA flashing.
 
 use edf_core::ports::ota::{OtaFlashDriver, OtaStream};
-use embassy_net::tcp::TcpSocket;
-use embassy_net::Stack;
+use embassy_net::iface::Iface;
+use embassy_net::tcp::{TcpListener, TcpSocket};
+use embassy_net::wire::ListenSocketAddr;
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Timer};
 use intercom_adapter_webrtc::session::WebRtcSessionHandle;
 use intercom_adapter_webrtc::signaling::{SecureRandom, SignalingError, WebRtcSignalingFacade};
@@ -25,6 +28,9 @@ use picoserve::response::IntoResponse;
 use crate::config::{
     HttpServerConfig, HTTP_BUFFER_SIZE, JSON_BUFFER_SIZE, LOG_BUFFER_SIZE,
     STREAM_WRITE_BUFFER_SIZE, TCP_RX_BUFFER_SIZE, TCP_TX_BUFFER_SIZE,
+};
+use crate::picoserve_runtime::{
+    to_pico_duration, XarxaEmbassyRuntime, XarxaEmbassyTimer, XarxaPicoserveSocket,
 };
 use crate::router::{CpuSnapshot, MemorySnapshot};
 use crate::DASHBOARD_HTML_GZ;
@@ -109,7 +115,7 @@ pub struct HttpServer<
     R: SystemResetDriver = (),
     T: EcosystemType = EcosystemId,
 > {
-    stack: Option<Stack<'static>>,
+    iface: Option<Iface<'static>>,
     access_handle: AccessControllerHandle<'a>,
     bus_safety: &'a dyn BusSafetyDriver,
     diagnostics: &'a DiagnosticsService<'a, H, E, T>,
@@ -141,7 +147,7 @@ impl<'a, H: HardwareInfoDriver, E: EcosystemInfoDriver, O: OtaFlashDriver, T: Ec
     ) -> Self {
         config.tarpit_delay = Duration::from_millis(0);
         Self {
-            stack: None,
+            iface: None,
             access_handle,
             bus_safety,
             diagnostics,
@@ -170,9 +176,9 @@ impl<
         T: EcosystemType,
     > HttpServer<'a, H, E, O, R, T>
 {
-    /// Create a new `HttpServer` bound to an `embassy_net::Stack`.
+    /// Create a new `HttpServer` bound to an `embassy_net::iface::Iface`.
     pub fn new(
-        stack: Stack<'static>,
+        iface: Iface<'static>,
         access_handle: AccessControllerHandle<'a>,
         bus_safety: &'a dyn BusSafetyDriver,
         diagnostics: &'a DiagnosticsService<'a, H, E, T>,
@@ -183,7 +189,7 @@ impl<
         config: HttpServerConfig,
     ) -> Self {
         Self {
-            stack: Some(stack),
+            iface: Some(iface),
             access_handle,
             bus_safety,
             diagnostics,
@@ -249,7 +255,7 @@ impl<
         reset_driver: &'a R2,
     ) -> HttpServer<'a, H, E, O, R2, T> {
         HttpServer {
-            stack: self.stack,
+            iface: self.iface,
             access_handle: self.access_handle,
             bus_safety: self.bus_safety,
             diagnostics: self.diagnostics,
@@ -278,10 +284,12 @@ impl<
     pub async fn handle_request<S: OtaStream>(&mut self, stream: &mut S) -> Result<(), ()> {
         let mut http_buffer = [0u8; HTTP_BUFFER_SIZE];
         let picoserve_config = picoserve::Config::new(picoserve::Timeouts {
-            start_read_request: self.config.start_read_timeout,
-            persistent_start_read_request: self.config.persistent_start_read_timeout,
-            read_request: self.config.read_request_timeout,
-            write: self.config.write_timeout,
+            start_read_request: to_pico_duration(self.config.start_read_timeout),
+            persistent_start_read_request: to_pico_duration(
+                self.config.persistent_start_read_timeout,
+            ),
+            read_request: to_pico_duration(self.config.read_request_timeout),
+            write: to_pico_duration(self.config.write_timeout),
         })
         .close_connection_after_response();
 
@@ -313,9 +321,14 @@ impl<
 
         let router = build_router(app_state);
         let socket = SocketStream::new(stream);
-        let serve_res = picoserve::Server::new(&router, &picoserve_config, &mut http_buffer)
-            .serve(socket)
-            .await;
+        let serve_res = picoserve::Server::custom(
+            &router,
+            XarxaEmbassyTimer,
+            &picoserve_config,
+            &mut http_buffer,
+        )
+        .serve(socket)
+        .await;
 
         if let Some(scope) = reset_requested.get() {
             if let Some(reset) = self.reset_driver {
@@ -339,9 +352,10 @@ impl<
 
     /// Run two independent accept workers so WebSocket audio leaves REST responsive.
     pub async fn run(&mut self) -> ! {
-        let stack = self
-            .stack
-            .expect("HttpServer requires a network stack to run");
+        let iface = self
+            .iface
+            .expect("HttpServer requires a network interface to run");
+        let stack = iface.stack();
         let config = self.config;
         let reset_driver = self.reset_driver;
         let access_handle = self.access_handle;
@@ -358,15 +372,24 @@ impl<
         let clear_last_failure = self.clear_last_failure;
         let proxy = crate::ota_proxy::OtaProxy::new();
         let picoserve_config = picoserve::Config::new(picoserve::Timeouts {
-            start_read_request: config.start_read_timeout,
-            persistent_start_read_request: config.persistent_start_read_timeout,
-            read_request: config.read_request_timeout,
-            write: config.write_timeout,
+            start_read_request: to_pico_duration(config.start_read_timeout),
+            persistent_start_read_request: to_pico_duration(config.persistent_start_read_timeout),
+            read_request: to_pico_duration(config.read_request_timeout),
+            write: to_pico_duration(config.write_timeout),
         })
         .close_connection_after_response();
+        let mut listener = TcpListener::new(stack).expect("HTTP TcpListener slot available");
+        listener
+            .listen(ListenSocketAddr {
+                addr: None,
+                port: config.port,
+            })
+            .expect("HTTP TcpListener bind");
+        let listener = Mutex::<NoopRawMutex, _>::new(listener);
         let accept_worker = |worker| {
             let proxy = &proxy;
             let picoserve_config = &picoserve_config;
+            let listener = &listener;
             async move {
                 let mut rx_buffer = [0u8; TCP_RX_BUFFER_SIZE];
                 let mut tx_buffer = [0u8; TCP_TX_BUFFER_SIZE];
@@ -399,17 +422,40 @@ impl<
                 };
                 let router = build_router(app_state);
                 loop {
-                    let mut socket = TcpSocket::new(stack, &mut rx_buffer, &mut tx_buffer);
+                    let token = {
+                        let mut listener = listener.lock().await;
+                        match listener.accept().await {
+                            Ok(token) => token,
+                            Err(e) => {
+                                warn!("HTTP listener accept error: {:?}", e);
+                                Timer::after(config.accept_retry_delay).await;
+                                continue;
+                            }
+                        }
+                    };
+                    let mut socket = match TcpSocket::new(stack, &mut rx_buffer, &mut tx_buffer) {
+                        Ok(sock) => sock,
+                        Err(e) => {
+                            warn!("HTTP TcpSocket alloc error: {:?}", e);
+                            Timer::after(config.accept_retry_delay).await;
+                            continue;
+                        }
+                    };
                     socket.set_timeout(Some(config.socket_timeout));
-                    if let Err(e) = socket.accept(config.port).await {
+                    if let Err(e) = socket.accept(token).await {
                         warn!("HTTP socket accept error: {:?}", e);
                         Timer::after(config.accept_retry_delay).await;
                         continue;
                     }
                     had_error.set(false);
-                    let _ = picoserve::Server::new(&router, picoserve_config, &mut http_buffer)
-                        .serve(socket)
-                        .await;
+                    let _ = picoserve::Server::custom(
+                        &router,
+                        XarxaEmbassyTimer,
+                        picoserve_config,
+                        &mut http_buffer,
+                    )
+                    .serve(XarxaPicoserveSocket(socket))
+                    .await;
                     if let Some(scope) = reset_requested.get() {
                         Timer::after(config.reboot_delay).await;
                         if let Some(reset) = reset_driver {
@@ -960,7 +1006,7 @@ impl<'a, H: HardwareInfoDriver, E: EcosystemInfoDriver, O: OtaFlashDriver, T: Ec
                 .body_connection
                 .body()
                 .reader()
-                .with_different_timeout(state.read_request_timeout);
+                .with_different_timeout_signal(Timer::after(state.read_request_timeout));
             let mut read = 0;
             while read < content_length {
                 match reader.read(&mut offer[read..content_length]).await {
@@ -1099,7 +1145,7 @@ impl<'a, H: HardwareInfoDriver, E: EcosystemInfoDriver, O: OtaFlashDriver, T: Ec
             .body_connection
             .body()
             .reader()
-            .with_different_timeout(crate::config::DEFAULT_OTA_READ_TIMEOUT);
+            .with_different_timeout_signal(Timer::after(crate::config::DEFAULT_OTA_READ_TIMEOUT));
         let mut stream = EmbeddedIoReader(reader);
         let flash_res = state
             .ota_driver
@@ -1232,7 +1278,7 @@ impl<'s, S: OtaStream> SocketStream<'s, S> {
     }
 }
 
-impl<'s, S: OtaStream> picoserve::io::Socket<picoserve::EmbassyRuntime> for SocketStream<'s, S> {
+impl<'s, S: OtaStream> picoserve::io::Socket<XarxaEmbassyRuntime> for SocketStream<'s, S> {
     type Error = StreamIoError;
     type ReadHalf<'a>
         = StreamReadHalf<'a, 's, S>
@@ -1247,19 +1293,19 @@ impl<'s, S: OtaStream> picoserve::io::Socket<picoserve::EmbassyRuntime> for Sock
         (StreamReadHalf(&self.cell), StreamWriteHalf(&self.cell))
     }
 
-    async fn abort<Timer: picoserve::Timer<picoserve::EmbassyRuntime>>(
+    async fn abort<T: picoserve::Timer<XarxaEmbassyRuntime>>(
         self,
         _timeouts: &picoserve::Timeouts,
-        _timer: &Timer,
+        _timer: &T,
     ) -> Result<(), picoserve::Error<Self::Error>> {
         let _ = self.cell.borrow_mut().flush().await;
         Ok(())
     }
 
-    async fn shutdown<Timer: picoserve::Timer<picoserve::EmbassyRuntime>>(
+    async fn shutdown<T: picoserve::Timer<XarxaEmbassyRuntime>>(
         self,
         _timeouts: &picoserve::Timeouts,
-        _timer: &Timer,
+        _timer: &T,
     ) -> Result<(), picoserve::Error<Self::Error>> {
         self.cell
             .borrow_mut()

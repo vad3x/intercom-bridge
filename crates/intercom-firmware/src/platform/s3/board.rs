@@ -112,11 +112,17 @@ pub fn allocate_enet_resources() -> platform::EnetResources {
     static TCP_CONFIG: rs_matter::transport::network::tcp::TcpConfig =
         rs_matter::transport::network::tcp::TcpConfig::new();
 
-    let stack_resources = unsafe {
-        alloc_psram_uninit::<rs_matter_embassy::enet::EnetMatterStackResources>().assume_init_mut()
-    };
-    let udp_buffers = alloc_psram_uninit::<rs_matter_embassy::enet::EnetMatterUdpBuffers>()
-        .init_with(rs_matter_embassy::enet::EnetMatterUdpBuffers::init());
+    let net_pool =
+        alloc_psram_uninit::<platform::EnetPacketPool>().write(platform::EnetPacketPool::new());
+    let pool = alloc_psram_uninit::<rs_matter_embassy::enet::EnetPool<platform::EnetPacketPool>>()
+        .write(rs_matter_embassy::enet::EnetPool::new(net_pool));
+    let storage = alloc_psram_uninit::<rs_matter_embassy::enet::EnetStackStorage>()
+        .write(rs_matter_embassy::enet::EnetStackStorage::new());
+    let legacy_driver =
+        alloc_psram_uninit::<rs_matter_embassy::enet::EnetLegacyDriver<platform::EspWifiDriver>>()
+            .write(rs_matter_embassy::enet::EnetLegacyDriver::new(
+                edf_matter::ipv6_compat::wrap_ipv6_compat(esp_radio::wifi::Interface::station()),
+            ));
     let tcp_buffers = alloc_psram_uninit::<rs_matter_embassy::enet::EnetMatterTcpBuffers>()
         .init_with(rs_matter_embassy::enet::EnetMatterTcpBuffers::init());
     let matter_tcp_buffers =
@@ -126,9 +132,10 @@ pub fn allocate_enet_resources() -> platform::EnetResources {
         .init_with(rs_matter_embassy::ble::BtpGattContext::init());
 
     platform::EnetResources {
-        stack_resources,
+        pool,
+        storage,
+        legacy_driver,
         buffers: platform::EnetMatterBuffers {
-            udp_buffers,
             tcp_buffers,
             matter_tcp_buffers,
             tcp_config: &TCP_CONFIG,
@@ -311,7 +318,7 @@ pub async fn wire_board(
             wifi: Some(peripherals.WIFI),
             bt: peripherals.BT,
             wifi_controller: None,
-            enet_stack: None,
+            enet_iface: None,
             enet_buffers: None,
         },
         bus,

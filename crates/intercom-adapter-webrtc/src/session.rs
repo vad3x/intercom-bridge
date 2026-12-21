@@ -1,6 +1,7 @@
 //! Half-duplex WebRTC turn-taking policy and active media session runner.
 
-use embassy_net::{udp::PacketMetadata, IpEndpoint, IpListenEndpoint, Stack};
+use embassy_net::wire::{ListenSocketAddr, SocketAddr};
+use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver, Sender};
 use embassy_time::{Instant, Timer};
@@ -52,7 +53,6 @@ pub const MEDIA_UDP_PORT: u16 = 50_000;
 const UDP_MAX_PACKET_BYTES: usize = 1_536;
 const UDP_RX_PACKET_BYTES: usize = UDP_MAX_PACKET_BYTES;
 const UDP_TX_PACKET_BYTES: usize = UDP_MAX_PACKET_BYTES;
-const UDP_METADATA_SLOTS: usize = 4;
 const DTLS_PENDING_DATAGRAMS: usize = 2;
 const DTLS_DATAGRAM_MAX_BYTES: usize = 1_500;
 const MBEDTLS_ERR_SSL_WANT_READ: i32 = -0x6900;
@@ -492,10 +492,6 @@ impl MediaBenchmarkStats {
 pub struct WebRtcMediaResources {
     codec: HalfDuplexOpusCodec,
     jitter_buffer: WebRtcJitterBuffer,
-    rx_metadata: [PacketMetadata; UDP_METADATA_SLOTS],
-    tx_metadata: [PacketMetadata; UDP_METADATA_SLOTS],
-    rx_buffer: [u8; UDP_RX_PACKET_BYTES],
-    tx_buffer: [u8; UDP_TX_PACKET_BYTES],
     packet: [u8; UDP_RX_PACKET_BYTES],
     outbound: [u8; UDP_TX_PACKET_BYTES],
     pending_dtls: PendingDtlsDatagrams,
@@ -566,10 +562,6 @@ impl WebRtcMediaResources {
         Self {
             codec: HalfDuplexOpusCodec::new(),
             jitter_buffer: JitterBuffer::new(0),
-            rx_metadata: [PacketMetadata::EMPTY; UDP_METADATA_SLOTS],
-            tx_metadata: [PacketMetadata::EMPTY; UDP_METADATA_SLOTS],
-            rx_buffer: [0; UDP_RX_PACKET_BYTES],
-            tx_buffer: [0; UDP_TX_PACKET_BYTES],
             packet: [0; UDP_RX_PACKET_BYTES],
             outbound: [0; UDP_TX_PACKET_BYTES],
             pending_dtls: PendingDtlsDatagrams::new(),
@@ -756,10 +748,6 @@ impl<'a> WebRtcMediaEngine<'a> {
         let external_jitter_buffer = self.external_jitter_buffer.as_deref_mut();
         let WebRtcMediaResources {
             codec,
-            rx_metadata,
-            tx_metadata,
-            rx_buffer,
-            tx_buffer,
             packet,
             outbound,
             pending_dtls,
@@ -768,18 +756,16 @@ impl<'a> WebRtcMediaEngine<'a> {
         let jitter_buffer = external_jitter_buffer.unwrap_or(internal_jitter_buffer);
         let mut talk_jitter = TalkJitterState::new();
         pending_dtls.clear();
-        let mut socket = embassy_net::udp::UdpSocket::new(
-            stack,
-            &mut rx_metadata[..],
-            &mut rx_buffer[..],
-            &mut tx_metadata[..],
-            &mut tx_buffer[..],
-        );
+        let mut socket =
+            embassy_net::udp::UdpSocket::new(stack).map_err(|_| WebRtcMediaError::UdpBind)?;
         socket
-            .bind(IpListenEndpoint {
-                addr: None,
-                port: config.local_port,
-            })
+            .bind(
+                ListenSocketAddr {
+                    addr: None,
+                    port: config.local_port,
+                },
+                ListenSocketAddr::UNSPECIFIED,
+            )
             .map_err(|_| WebRtcMediaError::UdpBind)?;
 
         let dtls_init_start = Instant::now();
@@ -902,7 +888,7 @@ impl<'a> WebRtcMediaEngine<'a> {
             let poll = Timer::after_millis(audio_pacer.delay_until_next_ms(now_ms));
             let selected = embassy_futures::select::select(receive, poll).await;
             if let embassy_futures::select::Either::First(Ok((length, metadata))) = selected {
-                let remote = metadata.endpoint;
+                let remote = metadata.remote_addr;
                 let now_ms = Instant::now().as_millis();
                 match classify_rfc7983_packet(&packet[..length]) {
                     DemuxedPacket::Stun => {
@@ -1140,7 +1126,7 @@ enum WebRtcMediaError {
     SessionTimeout,
 }
 
-fn remote_peer_id(remote: IpEndpoint) -> heapless::Vec<u8, 32> {
+fn remote_peer_id(remote: SocketAddr) -> heapless::Vec<u8, 32> {
     use core::fmt::Write;
     let mut id = heapless::String::<32>::new();
     let _ = write!(id, "{}:{}", remote.addr, remote.port);
@@ -2004,7 +1990,7 @@ mod tests {
         let resources = super::WebRtcMediaResources::init_in(&mut storage);
 
         assert_eq!(core::ptr::from_mut(resources), destination);
-        assert!(resources.rx_buffer.iter().all(|&byte| byte == 0));
+        assert!(resources.packet.iter().all(|&byte| byte == 0));
         assert_eq!(resources.pending_dtls.count, 0);
     }
 

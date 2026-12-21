@@ -77,10 +77,14 @@ pub fn allocate_matter_stack_storage(
 pub fn allocate_enet_resources() -> platform::EnetResources {
     use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
 
-    static STACK_RESOURCES: StaticCell<rs_matter_embassy::enet::EnetMatterStackResources> =
+    static NET_POOL: static_cell::ConstStaticCell<platform::EnetPacketPool> =
+        static_cell::ConstStaticCell::new(platform::EnetPacketPool::new());
+    static ENET_POOL: StaticCell<rs_matter_embassy::enet::EnetPool<platform::EnetPacketPool>> =
         StaticCell::new();
-    static UDP_BUFFERS: StaticCell<rs_matter_embassy::enet::EnetMatterUdpBuffers> =
-        StaticCell::new();
+    static ENET_STORAGE: StaticCell<rs_matter_embassy::enet::EnetStackStorage> = StaticCell::new();
+    static LEGACY_DRIVER: StaticCell<
+        rs_matter_embassy::enet::EnetLegacyDriver<platform::EspWifiDriver>,
+    > = StaticCell::new();
     static TCP_BUFFERS: StaticCell<rs_matter_embassy::enet::EnetMatterTcpBuffers> =
         StaticCell::new();
     static MATTER_TCP_BUFFERS: StaticCell<rs_matter_embassy::enet::EnetMatterTcpTransportBuffers> =
@@ -89,11 +93,12 @@ pub fn allocate_enet_resources() -> platform::EnetResources {
         rs_matter::transport::network::tcp::TcpConfig::new();
 
     platform::EnetResources {
-        stack_resources: unsafe { STACK_RESOURCES.uninit().assume_init_mut() },
+        pool: ENET_POOL.init(rs_matter_embassy::enet::EnetPool::new(NET_POOL.take())),
+        storage: ENET_STORAGE.init(rs_matter_embassy::enet::EnetStackStorage::new()),
+        legacy_driver: LEGACY_DRIVER.init(rs_matter_embassy::enet::EnetLegacyDriver::new(
+            edf_matter::ipv6_compat::wrap_ipv6_compat(esp_radio::wifi::Interface::station()),
+        )),
         buffers: platform::EnetMatterBuffers {
-            udp_buffers: UDP_BUFFERS
-                .uninit()
-                .init_with(rs_matter_embassy::enet::EnetMatterUdpBuffers::init()),
             tcp_buffers: TCP_BUFFERS
                 .uninit()
                 .init_with(rs_matter_embassy::enet::EnetMatterTcpBuffers::init()),
@@ -253,7 +258,7 @@ pub async fn wire_board(
         wireless: BoardWireless {
             wifi: Some(peripherals.WIFI),
             wifi_controller: None,
-            enet_stack: None,
+            enet_iface: None,
             enet_buffers: None,
         },
         bus,

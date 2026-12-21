@@ -14,6 +14,7 @@ extern crate std;
 pub mod config;
 pub mod g711;
 mod ota_proxy;
+pub mod picoserve_runtime;
 pub mod router;
 pub mod server;
 pub mod ws_audio;

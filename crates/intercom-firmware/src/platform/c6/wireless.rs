@@ -10,7 +10,7 @@ pub struct BoardWireless {
     pub(crate) wifi: Option<esp_hal::peripherals::WIFI<'static>>,
     pub(crate) bt: esp_hal::peripherals::BT<'static>,
     pub(crate) wifi_controller: Option<esp_radio::wifi::WifiController<'static>>,
-    pub(crate) enet_stack: Option<rs_matter_embassy::enet::net::Stack<'static>>,
+    pub(crate) enet_iface: Option<rs_matter_embassy::enet::net::iface::Iface<'static>>,
     pub(crate) enet_buffers: Option<platform::EnetMatterBuffers>,
 }
 
@@ -21,16 +21,22 @@ impl BoardWireless {
         seed: u64,
         enet_resources: platform::EnetResources,
     ) -> (
-        rs_matter_embassy::enet::net::Stack<'static>,
-        rs_matter_embassy::enet::net::Runner<'static, platform::EspWifiDriver>,
+        rs_matter_embassy::enet::net::iface::Iface<'static>,
+        rs_matter_embassy::enet::net::Runner<'static>,
     ) {
         let wifi = self.wifi.take().expect("C6 WIFI already consumed");
-        let (controller, stack, runner) =
-            platform::init_esp_network(wifi, hostname, seed, enet_resources.stack_resources);
+        let (controller, iface, runner) = platform::init_esp_network(
+            wifi,
+            hostname,
+            seed,
+            enet_resources.pool,
+            enet_resources.storage,
+            enet_resources.legacy_driver,
+        );
         self.wifi_controller = Some(controller);
-        self.enet_stack = Some(stack);
+        self.enet_iface = Some(iface);
         self.enet_buffers = Some(enet_resources.buffers);
-        (stack, runner)
+        (iface, runner)
     }
 }
 
@@ -59,12 +65,12 @@ impl MatterWirelessDriver for BoardWireless {
         let wifi_controller = self
             .wifi_controller
             .expect("C6 Wi-Fi controller not initialized");
-        let enet_stack = self.enet_stack.expect("C6 enet stack not initialized");
+        let enet_iface = self.enet_iface.expect("C6 enet iface not initialized");
         let enet_buffers = self.enet_buffers.expect("C6 enet buffers not initialized");
         platform::run_esp_preexisting_stack(
             wifi_controller,
             self.bt,
-            enet_stack,
+            enet_iface,
             enet_buffers,
             stack,
             weak_rand,

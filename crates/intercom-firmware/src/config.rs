@@ -240,8 +240,8 @@ mod tests {
     fn c6_memory_and_extra_sockets_match_upstream_embassy() {
         let matter_cargo = include_str!("../../intercom-adapter-matter/Cargo.toml");
         assert!(
-            matter_cargo.contains("enet-extra-sockets-4"),
-            "intercom-adapter-matter/Cargo.toml must enable rs-matter-embassy/enet-extra-sockets-4"
+            !matter_cargo.contains("enet-extra-sockets-4"),
+            "intercom-adapter-matter/Cargo.toml must not reference removed smoltcp feature enet-extra-sockets-4"
         );
         assert!(
             !matter_cargo.contains("wifi-only"),

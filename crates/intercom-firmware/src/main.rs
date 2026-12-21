@@ -42,8 +42,12 @@ use {
         utils, version,
     },
     log::info,
+    portable_atomic::{AtomicPtr, Ordering},
     static_cell::StaticCell,
 };
+
+static STATE_WATCH: SystemStateWatch = SystemStateWatch::new();
+static READINESS_PTR: AtomicPtr<ClusterReadinessBarrier> = AtomicPtr::new(core::ptr::null_mut());
 
 #[derive(Clone, Copy)]
 struct IntercomDiagContext;
@@ -55,6 +59,22 @@ impl edf_diag::DiagContext for IntercomDiagContext {
 
     fn log_tail(&self, buf: &mut [u8]) -> usize {
         utils::uptime_logger::get_buffered_logs(buf)
+    }
+
+    fn is_updating(&self) -> bool {
+        matches!(
+            STATE_WATCH.try_get(),
+            Some(intercom_core::events::SystemState::Updating)
+        )
+    }
+
+    fn is_matter_healthy(&self) -> bool {
+        let ptr = READINESS_PTR.load(Ordering::Acquire);
+        if ptr.is_null() {
+            return true;
+        }
+        // SAFETY: `READINESS_PTR` points to `'static` `READINESS` cell once initialized.
+        unsafe { &*ptr }.is_transport_healthy()
     }
 }
 
@@ -105,7 +125,6 @@ async fn main(spawner: Spawner) {
     // Channels and synchronization primitives
     // ========================================================================
 
-    static STATE_WATCH: SystemStateWatch = SystemStateWatch::new();
     let state_sender = SystemStateSender::new(&STATE_WATCH);
     let state_receiver = STATE_WATCH.receiver().unwrap();
 
@@ -127,6 +146,7 @@ async fn main(spawner: Spawner) {
 
     static READINESS: StaticCell<ClusterReadinessBarrier> = StaticCell::new();
     let readiness = READINESS.init(ClusterReadinessBarrier::new(state_sender));
+    READINESS_PTR.store(readiness as *const _ as *mut _, Ordering::Release);
 
     static SECURE_RANDOM: HardwareSecureRandom = HardwareSecureRandom;
     static WEBRTC_DTLS_IDENTITY: StaticCell<DtlsIdentity> = StaticCell::new();
@@ -218,7 +238,7 @@ async fn main(spawner: Spawner) {
         &intercom_core::ports::diagnostics::HardwareInfoDriver::mac_address(&FirmwareHardwareInfo),
     )
     .expect("valid Intercom identity prefixes");
-    let (stack, mut enet_runner) = hw.wireless.init_network(
+    let (iface, mut enet_runner) = hw.wireless.init_network(
         enet_identity.hostname_str(),
         u64::from_le_bytes(enet_seed),
         enet_resources,
@@ -321,7 +341,7 @@ async fn main(spawner: Spawner) {
         };
 
         let mut http_server = HttpServer::new(
-            stack,
+            iface,
             access_handle,
             hw.bus,
             &diagnostics_service,
@@ -350,7 +370,7 @@ async fn main(spawner: Spawner) {
 
     let diag_future = edf_diag::run_diag_monitor(
         hw.timg0_wdt,
-        stack,
+        iface,
         &IntercomFailureStore,
         &IntercomDiagContext,
         has_last_failure,
@@ -359,10 +379,23 @@ async fn main(spawner: Spawner) {
     let audio_input_future = platform::run_bench_audio_input(&RX_AUDIO_CHANNEL);
 
     let webrtc_future = async {
-        stack.wait_config_up().await;
+        iface.wait_config_up().await;
+        let current_ipv4 = || {
+            if let Some(lease) = iface.dhcpv4_lease() {
+                return Some(lease.address.address().octets());
+            }
+            iface
+                .ip_addrs()
+                .iter()
+                .find_map(|a| match a.cidr.address() {
+                    rs_matter_embassy::enet::net::wire::IpAddr::V4(v4) if !v4.is_unspecified() => {
+                        Some(v4.octets())
+                    }
+                    _ => None,
+                })
+        };
         loop {
-            if let Some(config) = stack.config_v4() {
-                let octets = config.address.address().octets();
+            if let Some(octets) = current_ipv4() {
                 intercom_firmware::hardware_info::set_cached_ip_address(Some(octets));
                 webrtc_signaling.set_local_ipv4(octets);
                 break;
@@ -371,16 +404,17 @@ async fn main(spawner: Spawner) {
         }
         let refresh_ip = async {
             loop {
-                let ip = stack
-                    .config_v4()
-                    .map(|config| config.address.address().octets());
+                let ip = current_ipv4();
                 intercom_firmware::hardware_info::set_cached_ip_address(ip);
                 webrtc_signaling.set_local_ipv4(ip.unwrap_or([0; 4]));
                 embassy_time::Timer::after_secs(2).await;
             }
         };
         let media_future = embassy_futures::join::join(
-            webrtc_engine.run(stack, platform::record_and_log_media_free_heap_bytes),
+            webrtc_engine.run(
+                iface.stack(),
+                platform::record_and_log_media_free_heap_bytes,
+            ),
             refresh_ip,
         );
         media_future.await;
@@ -388,7 +422,7 @@ async fn main(spawner: Spawner) {
 
     let offline_watchdog_future = edf_core::offline_watchdog::run_offline_watchdog(
         || readiness.is_paired(),
-        || stack.is_link_up() && stack.config_v4().is_some(),
+        || iface.is_link_up() && iface.is_config_v4_up(),
         &FirmwareResetDriver,
         edf_core::offline_watchdog::OfflineWatchdogConfig {
             timeout_secs: config::OFFLINE_RECOVERY_TIMEOUT_SECS,

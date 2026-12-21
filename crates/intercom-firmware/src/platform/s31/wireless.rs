@@ -31,7 +31,7 @@ impl rand_core::CryptoRng for S31RadioEntropyRng {}
 pub struct BoardWireless {
     pub(crate) wifi: Option<esp_hal::peripherals::WIFI<'static>>,
     pub(crate) wifi_controller: Option<esp_radio::wifi::WifiController<'static>>,
-    pub(crate) enet_stack: Option<rs_matter_embassy::enet::net::Stack<'static>>,
+    pub(crate) enet_iface: Option<rs_matter_embassy::enet::net::iface::Iface<'static>>,
     pub(crate) enet_buffers: Option<platform::EnetMatterBuffers>,
 }
 
@@ -42,16 +42,22 @@ impl BoardWireless {
         seed: u64,
         enet_resources: platform::EnetResources,
     ) -> (
-        rs_matter_embassy::enet::net::Stack<'static>,
-        rs_matter_embassy::enet::net::Runner<'static, platform::EspWifiDriver>,
+        rs_matter_embassy::enet::net::iface::Iface<'static>,
+        rs_matter_embassy::enet::net::Runner<'static>,
     ) {
         let wifi = self.wifi.take().expect("S31 WIFI already consumed");
-        let (controller, stack, runner) =
-            platform::init_esp_network(wifi, hostname, seed, enet_resources.stack_resources);
+        let (controller, iface, runner) = platform::init_esp_network(
+            wifi,
+            hostname,
+            seed,
+            enet_resources.pool,
+            enet_resources.storage,
+            enet_resources.legacy_driver,
+        );
         self.wifi_controller = Some(controller);
-        self.enet_stack = Some(stack);
+        self.enet_iface = Some(iface);
         self.enet_buffers = Some(enet_resources.buffers);
-        (stack, runner)
+        (iface, runner)
     }
 }
 
@@ -94,17 +100,17 @@ impl MatterWirelessDriver for BoardWireless {
             .wifi_controller
             .take()
             .expect("S31 Wi-Fi controller not initialized");
-        let enet_stack = self.enet_stack.expect("S31 enet stack not initialized");
+        let enet_iface = self.enet_iface.expect("S31 enet iface not initialized");
         let enet_buffers = self.enet_buffers.expect("S31 enet buffers not initialized");
-        let net_stack = rs_matter_embassy::enet::EnetStack::new_with_tcp(
-            enet_stack,
-            enet_buffers.udp_buffers,
-            enet_buffers.tcp_buffers,
-            enet_buffers.matter_tcp_buffers,
-            enet_buffers.tcp_config,
-        );
+        let net_stack =
+            edf_matter::TimedNetStack::new(rs_matter_embassy::enet::EnetStack::new_with_tcp(
+                enet_iface,
+                enet_buffers.tcp_buffers,
+                enet_buffers.matter_tcp_buffers,
+                enet_buffers.tcp_config,
+            ));
         let netif = rs_matter_embassy::enet::EnetNetif::new(
-            enet_stack,
+            enet_iface,
             rs_matter_embassy::matter::dm::clusters::gen_diag::InterfaceTypeEnum::WiFi,
         );
         let net_ctl = rs_matter_embassy::wifi::esp::EspWifiController::new(wifi_controller);

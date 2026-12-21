@@ -88,18 +88,23 @@ pub fn allocate_matter_stack_storage(
 pub fn allocate_enet_resources() -> platform::EnetResources {
     use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
 
-    static STACK_RESOURCES: StaticCell<rs_matter_embassy::enet::EnetMatterStackResources> =
+    static ENET_POOL: StaticCell<rs_matter_embassy::enet::EnetPool<platform::EnetPacketPool>> =
         StaticCell::new();
+    static ENET_STORAGE: StaticCell<rs_matter_embassy::enet::EnetStackStorage> = StaticCell::new();
+    static LEGACY_DRIVER: StaticCell<
+        rs_matter_embassy::enet::EnetLegacyDriver<platform::EspWifiDriver>,
+    > = StaticCell::new();
     static BTP_GATT: StaticCell<rs_matter_embassy::ble::BtpGattContext> = StaticCell::new();
     static TCP_CONFIG: rs_matter::transport::network::tcp::TcpConfig =
         rs_matter::transport::network::tcp::TcpConfig::new();
 
-    let stack_resources =
-        STACK_RESOURCES.init(rs_matter_embassy::enet::EnetMatterStackResources::new());
-    let udp_buffers = alloc::boxed::Box::leak(alloc::boxed::Box::<
-        rs_matter_embassy::enet::EnetMatterUdpBuffers,
-    >::new_uninit())
-    .init_with(rs_matter_embassy::enet::EnetMatterUdpBuffers::init());
+    // Heap-allocate the C6 packet pool to keep `.stack >= 48_240` bytes for Opus Silk.
+    let net_pool = alloc::boxed::Box::leak(alloc::boxed::Box::new(platform::EnetPacketPool::new()));
+    let pool = ENET_POOL.init(rs_matter_embassy::enet::EnetPool::new(net_pool));
+    let storage = ENET_STORAGE.init(rs_matter_embassy::enet::EnetStackStorage::new());
+    let legacy_driver = LEGACY_DRIVER.init(rs_matter_embassy::enet::EnetLegacyDriver::new(
+        edf_matter::ipv6_compat::wrap_ipv6_compat(esp_radio::wifi::Interface::station()),
+    ));
     let tcp_buffers = alloc::boxed::Box::leak(alloc::boxed::Box::<
         rs_matter_embassy::enet::EnetMatterTcpBuffers,
     >::new_uninit())
@@ -113,9 +118,10 @@ pub fn allocate_enet_resources() -> platform::EnetResources {
         .init_with(rs_matter_embassy::ble::BtpGattContext::init());
 
     platform::EnetResources {
-        stack_resources,
+        pool,
+        storage,
+        legacy_driver,
         buffers: platform::EnetMatterBuffers {
-            udp_buffers,
             tcp_buffers,
             matter_tcp_buffers,
             tcp_config: &TCP_CONFIG,
@@ -251,7 +257,7 @@ pub async fn wire_board(
             wifi: Some(peripherals.WIFI),
             bt: peripherals.BT,
             wifi_controller: None,
-            enet_stack: None,
+            enet_iface: None,
             enet_buffers: None,
         },
         bus,

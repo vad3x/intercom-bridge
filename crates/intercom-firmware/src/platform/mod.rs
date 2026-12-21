@@ -50,15 +50,9 @@ pub struct PlatformDrivers<P> {
     pub peripherals: P,
 }
 
-/// Build an `embassy_net::DhcpConfig` with DHCPv4 Option 12 hostname when non-empty and <= 32 bytes.
-pub fn dhcp_config_with_hostname(hostname: &str) -> embassy_net::DhcpConfig {
-    let mut dhcp = embassy_net::DhcpConfig::default();
-    if !hostname.is_empty() {
-        if let Ok(parsed) = heapless::String::try_from(hostname) {
-            dhcp.hostname = Some(parsed);
-        }
-    }
-    dhcp
+/// Validate a DHCPv4 Option 12 hostname for `embassy_net::Stack::set_hostname` (non-empty, <= 63 bytes).
+pub fn sanitize_dhcp_hostname(hostname: &str) -> Option<&str> {
+    (!hostname.is_empty() && hostname.len() <= 63).then_some(hostname)
 }
 
 /// Consume the latest shared call and lifecycle state updates for an audio worker.
@@ -248,7 +242,6 @@ pub(crate) mod target {
 
     /// Pre-allocated `embassy-net` and Matter transport buffers owned by the application.
     pub struct EnetMatterBuffers {
-        pub udp_buffers: &'static rs_matter_embassy::enet::EnetMatterUdpBuffers,
         pub tcp_buffers: &'static rs_matter_embassy::enet::EnetMatterTcpBuffers,
         pub matter_tcp_buffers: &'static rs_matter_embassy::enet::EnetMatterTcpTransportBuffers,
         pub tcp_config: &'static rs_matter::transport::network::tcp::TcpConfig,
@@ -256,23 +249,34 @@ pub(crate) mod target {
         pub btp_gatt: &'static rs_matter_embassy::ble::BtpGattContext,
     }
 
+    #[cfg(feature = "esp32s3")]
+    pub const PACKET_POOL_COUNT: usize = 32;
+    #[cfg(not(feature = "esp32s3"))]
+    pub const PACKET_POOL_COUNT: usize = 16;
+
+    pub type EnetPacketPool = rs_matter_embassy::enet::net::StaticPool<1514, PACKET_POOL_COUNT>;
+
     pub struct EnetResources {
-        pub stack_resources: &'static mut rs_matter_embassy::enet::EnetMatterStackResources,
+        pub pool: &'static mut rs_matter_embassy::enet::EnetPool<EnetPacketPool>,
+        pub storage: &'static mut rs_matter_embassy::enet::EnetStackStorage,
+        pub legacy_driver: &'static mut rs_matter_embassy::enet::EnetLegacyDriver<EspWifiDriver>,
         pub buffers: EnetMatterBuffers,
     }
 
     pub type EspWifiDriver = edf_matter::ipv6_compat::Ipv6CompatDriver<esp_radio::wifi::Interface>;
 
-    /// Initialize the `esp-radio` Wi-Fi controller and `embassy-net` stack once for the application.
+    /// Initialize the `esp-radio` Wi-Fi controller and `xarxa`-backed `embassy-net` stack once for the application.
     pub fn init_esp_network(
         wifi: esp_hal::peripherals::WIFI<'static>,
         hostname: &str,
         seed: u64,
-        stack_resources: &'static mut rs_matter_embassy::enet::EnetMatterStackResources,
+        pool: &'static mut rs_matter_embassy::enet::EnetPool<EnetPacketPool>,
+        storage: &'static mut rs_matter_embassy::enet::EnetStackStorage,
+        legacy_driver: &'static mut rs_matter_embassy::enet::EnetLegacyDriver<EspWifiDriver>,
     ) -> (
         esp_radio::wifi::WifiController<'static>,
-        rs_matter_embassy::enet::net::Stack<'static>,
-        rs_matter_embassy::enet::net::Runner<'static, EspWifiDriver>,
+        rs_matter_embassy::enet::net::iface::Iface<'static>,
+        rs_matter_embassy::enet::net::Runner<'static>,
     ) {
         let mut controller = esp_radio::wifi::WifiController::new(
             wifi,
@@ -288,16 +292,14 @@ pub(crate) mod target {
             .set_max_tx_power(80)
             .expect("Failed to set Wi-Fi transmit power");
 
-        let (stack, runner) = rs_matter_embassy::enet::create_enet_stack(
-            edf_matter::ipv6_compat::wrap_ipv6_compat(esp_radio::wifi::Interface::station()),
-            seed,
-            stack_resources,
-        );
-        stack.set_config_v4(embassy_net::ConfigV4::Dhcp(
-            super::dhcp_config_with_hostname(hostname),
-        ));
+        let (iface, runner) =
+            rs_matter_embassy::enet::create_enet_stack(legacy_driver, pool, storage, seed)
+                .expect("Failed to create embassy-net stack");
+        if let Some(valid_hostname) = super::sanitize_dhcp_hostname(hostname) {
+            let _ = iface.stack().set_hostname(valid_hostname);
+        }
 
-        (controller, stack, runner)
+        (controller, iface, runner)
     }
 
     #[cfg(any(feature = "esp32c6", feature = "esp32s3"))]
@@ -313,7 +315,7 @@ pub(crate) mod target {
     >(
         wifi_controller: esp_radio::wifi::WifiController<'static>,
         bt: esp_hal::peripherals::BT<'static>,
-        enet_stack: rs_matter_embassy::enet::net::Stack<'static>,
+        enet_iface: rs_matter_embassy::enet::net::iface::Iface<'static>,
         enet_buffers: EnetMatterBuffers,
         stack: &'a intercom_adapter_matter::MatterStackStorage<BUMP_SIZE>,
         weak_rand: C::WeakRand<'a>,
@@ -328,15 +330,15 @@ pub(crate) mod target {
         S: rs_matter::persist::KvBlobStore,
         M: rs_matter_embassy::stack::UserTask,
     {
-        let net_stack = rs_matter_embassy::enet::EnetStack::new_with_tcp(
-            enet_stack,
-            enet_buffers.udp_buffers,
-            enet_buffers.tcp_buffers,
-            enet_buffers.matter_tcp_buffers,
-            enet_buffers.tcp_config,
-        );
+        let net_stack =
+            edf_matter::TimedNetStack::new(rs_matter_embassy::enet::EnetStack::new_with_tcp(
+                enet_iface,
+                enet_buffers.tcp_buffers,
+                enet_buffers.matter_tcp_buffers,
+                enet_buffers.tcp_config,
+            ));
         let netif = rs_matter_embassy::enet::EnetNetif::new(
-            enet_stack,
+            enet_iface,
             rs_matter_embassy::matter::dm::clusters::gen_diag::InterfaceTypeEnum::WiFi,
         );
         let net_ctl = rs_matter_embassy::wifi::esp::EspWifiController::new(wifi_controller);
@@ -653,15 +655,13 @@ mod tests {
     use intercom_core::ports::IntercomReporter;
 
     #[test]
-    fn dhcp_config_with_hostname_sets_valid_names_and_ignores_invalid() {
-        let valid = super::dhcp_config_with_hostname("intercom-bridge");
-        assert_eq!(valid.hostname.as_deref(), Some("intercom-bridge"));
-
-        let empty = super::dhcp_config_with_hostname("");
-        assert_eq!(empty.hostname, None);
-
-        let oversized = super::dhcp_config_with_hostname("intercom-bridge-hostname-over-32-bytes");
-        assert_eq!(oversized.hostname, None);
+    fn sanitize_dhcp_hostname_accepts_valid_names_and_rejects_invalid() {
+        assert_eq!(
+            super::sanitize_dhcp_hostname("intercom-bridge"),
+            Some("intercom-bridge")
+        );
+        assert_eq!(super::sanitize_dhcp_hostname(""), None);
+        assert_eq!(super::sanitize_dhcp_hostname(&"a".repeat(64)), None);
     }
 
     #[test]
