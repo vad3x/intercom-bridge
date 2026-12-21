@@ -115,6 +115,14 @@ If a new key is generated, re-compile the firmware before deploying.
 
 #### 2. Build Release Firmware Binary
 
+Before building a **final release** for OTA deployment:
+1. Ensure the working tree is clean and commits follow Conventional Commits.
+2. Create an annotated semantic version tag on the release commit first:
+   ```bash
+   git tag -a vX.Y.Z -m "Release vX.Y.Z"
+   ```
+   (`edf-build` embeds the nearest reachable `vX.Y.Z` tag into `SW_VER_STR` and Matter `SW_VER`.)
+
 Always deploy `--release` builds for OTA to ensure optimal performance and code size within partition boundaries:
 
 ```bash
