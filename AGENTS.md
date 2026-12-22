@@ -98,6 +98,8 @@ mise exec -- cargo build -p intercom-firmware --release
 # Flashing needs espflash 4.7.0 or later (INTERCOM_ESPFLASH selects another binary).
 mise exec -- cargo s31 build
 mise exec -- cargo s31 flash --port /dev/cu.usbserial-1450
+# Later updates can go over Wi-Fi (the board must already run firmware that accepts S31 updates):
+mise exec -- cargo s31 ota --target 192.168.0.110
 # Once per board: write the speech and music test clip (without it, the S31 plays a tone):
 mise exec -- cargo s31 flash-audio --port /dev/cu.usbserial-1450
 
@@ -252,6 +254,7 @@ python3 scripts/ota.py --target "Intercom Bridge" target/riscv32imac-unknown-non
 | `--target`, `-t` | Interactive prompt | Direct IP address, hostname, device name, or MAC address |
 | `--port`, `-p` | `8080` | Target HTTP OTA port on device |
 | `--key`, `-k` | `~/.intercom/ota_key.pem` | Path to Ed25519 private key PEM file |
+| `--chip` | `esp32c6` | Image chip: `esp32c6` or `esp32s31` |
 | `--timeout` | `3.5` | mDNS discovery timeout in seconds |
 | `--http-timeout` | `60.0` | HTTP upload socket timeout in seconds |
 

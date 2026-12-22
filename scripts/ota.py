@@ -48,6 +48,24 @@ OTA_HEADER_LEN = 72  # 4 (magic) + 4 (len) + 64 (sig)
 MAX_APP_SLOT_SIZE = 0x350000  # 3.4 MB (3,473,408 bytes)
 DEFAULT_KEY_PATH = Path.home() / ".intercom" / "ota_key.pem"
 DEFAULT_PARTITION_TABLE = Path(__file__).resolve().parent.parent / "partitions.csv"
+ESPFLASH_ENV = "INTERCOM_ESPFLASH"
+
+
+@dataclass(frozen=True)
+class ChipSettings:
+    image_chip_id: int
+    flash_size: str
+    min_espflash: Tuple[int, int, int] = (0, 0, 0)
+    save_image_args: Tuple[str, ...] = ()
+
+
+CHIPS: Dict[str, ChipSettings] = {
+    "esp32c6": ChipSettings(0x000D, "8mb"),
+    # The image runs from PSRAM, which older espflash versions cannot package.
+    "esp32s31": ChipSettings(
+        0x0020, "16mb", (4, 7, 0), ("--flash-mode", "dio", "--flash-freq", "80mhz")
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -93,19 +111,18 @@ def app_partition_capacity(partition_table: Path, app_partition: str) -> int:
     raise ValueError(f"Application partition {app_partition} not found in {partition_table}")
 
 
-def image_profile(chip: str, flash_size: str, partition_table: Path, app_partition: str) -> OtaImageProfile:
-    chip_ids = {"esp32c6": 0x000D}
+def image_profile(chip: str, flash_size: Optional[str], partition_table: Path, app_partition: str) -> OtaImageProfile:
     try:
-        chip_id = chip_ids[chip]
+        settings = CHIPS[chip]
     except KeyError as error:
         raise ValueError(f"OTA packaging does not support chip {chip}") from error
     return OtaImageProfile(
         chip=chip,
-        flash_size=flash_size,
+        flash_size=flash_size or settings.flash_size,
         partition_table=partition_table,
         target_app_partition=app_partition,
         max_app_slot_size=app_partition_capacity(partition_table, app_partition),
-        image_chip_id=chip_id,
+        image_chip_id=settings.image_chip_id,
     )
 
 
@@ -388,7 +405,10 @@ def render_progress(current: int, total: int, start_time: float, bar_width: int 
 
 
 def find_espflash() -> Optional[str]:
-    """Locate the espflash binary in PATH or standard cargo bin directory."""
+    """Locate espflash: INTERCOM_ESPFLASH if set, else PATH or the cargo bin directory."""
+    override = os.environ.get(ESPFLASH_ENV)
+    if override:
+        return shutil.which(override)
     candidates = [
         "espflash",
         str(Path.home() / ".cargo" / "bin" / "espflash"),
@@ -398,6 +418,23 @@ def find_espflash() -> Optional[str]:
         if found:
             return found
     return None
+
+
+def require_espflash_version(espflash_cmd: str, chip: str) -> None:
+    """Exit if espflash is too old to package images for `chip`."""
+    required = CHIPS[chip].min_espflash
+    if required == (0, 0, 0):
+        return
+    output = subprocess.run([espflash_cmd, "--version"], capture_output=True, text=True, check=False).stdout
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", output)
+    if match and tuple(map(int, match.groups())) >= required:
+        return
+    needed = ".".join(map(str, required))
+    sys.stderr.write(
+        f"Error: '{espflash_cmd}' is too old for {chip}; espflash {needed} or later is needed.\n"
+        f"Set {ESPFLASH_ENV} to use another espflash binary.\n"
+    )
+    sys.exit(1)
 
 
 def convert_elf_to_bin(elf_path: Path, profile: Optional[OtaImageProfile] = None) -> Path:
@@ -415,6 +452,8 @@ def convert_elf_to_bin(elf_path: Path, profile: Optional[OtaImageProfile] = None
         )
         sys.exit(1)
 
+    require_espflash_version(espflash_cmd, profile.chip)
+
     # Deterministic output path in tempdir based on ELF path and mtime
     mtime = elf_path.stat().st_mtime_ns
     path_hash = hashlib.sha256(f"{elf_path.resolve()}:{mtime}".encode()).hexdigest()[:12]
@@ -427,6 +466,7 @@ def convert_elf_to_bin(elf_path: Path, profile: Optional[OtaImageProfile] = None
         profile.chip,
         "--flash-size",
         profile.flash_size,
+        *CHIPS[profile.chip].save_image_args,
         str(elf_path),
         str(out_path),
     ]
@@ -659,6 +699,35 @@ class OtaImageProfileTests(unittest.TestCase):
         self.assertEqual(c6_profile.flash_size, "8mb")
         self.assertEqual(c6_profile.max_app_slot_size, MAX_APP_SLOT_SIZE)
 
+    def test_s31_profile_accepts_only_s31_images(self) -> None:
+        # Arrange
+        profile = image_profile("esp32s31", None, DEFAULT_PARTITION_TABLE, "ota_0")
+        s31_header = bytearray(24)
+        s31_header[0] = 0xE9
+        s31_header[12:14] = (0x0020).to_bytes(2, "little")
+        c6_header = bytearray(s31_header)
+        c6_header[12:14] = (0x000D).to_bytes(2, "little")
+
+        # Act
+        profile.validate_image(bytes(s31_header), 1024)
+
+        # Assert
+        self.assertEqual(profile.flash_size, "16mb")
+        with self.assertRaises(ValueError):
+            profile.validate_image(bytes(c6_header), 1024)
+
+    def test_s31_needs_an_espflash_that_packages_psram_images(self) -> None:
+        # Arrange
+        old = subprocess.CompletedProcess([], 0, "espflash 4.6.0\n", "")
+        new = subprocess.CompletedProcess([], 0, "espflash 4.7.0\n", "")
+
+        # Act / Assert
+        with mock.patch("scripts.ota.subprocess.run", return_value=old), mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                require_espflash_version("espflash", "esp32s31")
+        with mock.patch("scripts.ota.subprocess.run", return_value=new):
+            require_espflash_version("espflash", "esp32s31")
+
     def test_build_deploy_tag_name_formats_mac_and_fallback(self) -> None:
         self.assertEqual(
             build_deploy_tag_name("98:A3:16:A6:78:44", "192.168.0.150"),
@@ -767,8 +836,8 @@ def main() -> None:
         default=180.0,
         help="HTTP upload timeout in seconds (default: 180.0)",
     )
-    parser.add_argument("--chip", default="esp32c6", choices=("esp32c6",), help="Image target chip (default: esp32c6)")
-    parser.add_argument("--flash-size", default="8mb", help="Target flash size (default: 8mb)")
+    parser.add_argument("--chip", default="esp32c6", choices=tuple(CHIPS), help="Image target chip (default: esp32c6)")
+    parser.add_argument("--flash-size", help="Target flash size (default: 8mb for esp32c6, 16mb for esp32s31)")
     parser.add_argument("--partition-table", default=str(DEFAULT_PARTITION_TABLE), help="ESP partition CSV used for capacity preflight")
     parser.add_argument("--target-app-partition", default="ota_0", help="Application partition whose capacity limits the image")
     parser.add_argument("--no-tag", action="store_true", help="Skip creating a deploy/<mac> git tag")

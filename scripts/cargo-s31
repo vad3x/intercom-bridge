@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cargo subcommand (`cargo s31 <build|flash>`) for ESP32-S31 firmware.
+# Cargo subcommand (`cargo s31 <build|flash|ota>`) for ESP32-S31 firmware.
 #
 # The app runs from PSRAM: from flash, instruction fetches are too slow for
 # real-time audio. This needs espflash 4.7.0 or later to flash the image.
@@ -20,6 +20,7 @@ Usage: cargo s31 <command> [args...]
 Commands:
   build     Build ESP32-S31 release ELF (default)
   flash     Flash the built ELF, keeping Wi-Fi and Matter credentials
+  ota       Update over Wi-Fi with the built ELF, e.g. cargo s31 ota --target <ip>
   flash-audio  Write the test clip (speech, then music) that plays instead of the tone
 
 Environment:
@@ -65,6 +66,13 @@ case "$cmd" in
             --partition-table partitions.csv --target-app-partition ota_0 --erase-parts otadata \
             "$@" "$ELF"
         ;;
+    ota)
+        if [[ ! -f "$ELF" ]]; then
+            echo "Error: S31 ELF not found at $ELF. Run 'cargo s31 build' first." >&2
+            exit 1
+        fi
+        INTERCOM_ESPFLASH="$ESPFLASH" exec python3 scripts/ota.py --chip esp32s31 "$@" "$ELF"
+        ;;
     flash-audio)
         assets="$REPO_ROOT/crates/intercom-firmware/assets"
         image="$(mktemp)"
@@ -78,7 +86,7 @@ pcm = b"".join(Path(clip).read_bytes() + HALF_SECOND for clip in sys.argv[2:])
 pcm = pcm[: len(pcm) // 4 * 4]
 Path(sys.argv[1]).write_bytes(b"ICTA" + struct.pack("<I", len(pcm)) + pcm)
 EOF
-        # TEST_CLIP_RANGE in crates/intercom-firmware/src/platform/test_clip.rs
+        # TEST_CLIP_RANGE in crates/intercom-firmware/src/platform/s31/test_clip.rs
         "$ESPFLASH" write-bin --chip esp32s31 --baud "${INTERCOM_S31_BAUD:-921600}" "$@" 0xf00000 "$image"
         ;;
     -h|--help|help)

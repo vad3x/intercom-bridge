@@ -45,7 +45,10 @@ pub type BoardFlash = super::parked_flash::ParkedFlash;
 pub type BoardOtaDriver = edf_ota::FlashOtaDriver;
 
 pub fn create_board_ota_driver() -> BoardOtaDriver {
-    edf_ota::FlashOtaDriver::new(config::OTA_PUBLIC_KEY)
+    edf_ota::FlashOtaDriver::new_with_profile(
+        config::OTA_PUBLIC_KEY,
+        edf_ota::OtaImageProfile::ESP32_S31,
+    )
 }
 
 pub const ENABLE_SYNTHETIC_AUDIO_STREAM: bool = false;
