@@ -11,10 +11,11 @@ use embassy_sync::signal::Signal;
 use log::info;
 
 use rs_matter::dm::{
-    AsyncHandler, Cluster, Dataver, DeviceType, HandlerContext, InvokeContext, InvokeReply,
-    MatchContext, ReadContext, ReadReply, Reply, WriteContext,
+    AsyncHandler, Cluster, Dataver, DeviceType, DmError, DmErrorCode, HandlerContext,
+    ImStatusErrorCode, InvokeContext, InvokeReply, MatchContext, ReadContext, ReadReply, Reply,
+    WriteContext,
 };
-use rs_matter::error::{Error, ErrorCode};
+use rs_matter::error::Error;
 use rs_matter::tlv::Nullable;
 use rs_matter::with;
 
@@ -151,7 +152,7 @@ impl MatterCluster for IntercomDoorLock {
 }
 
 impl AsyncHandler for IntercomDoorLock {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.config
             .readiness
             .mark_door_lock_ready(ctx.attr().fab_idx);
@@ -167,33 +168,34 @@ impl AsyncHandler for IntercomDoorLock {
                             x if x == DlLockState::Unlocked as u8 => DlLockState::Unlocked,
                             _ => DlLockState::Locked,
                         };
-                        Reply::set(writer, Nullable::some(state))
+                        Ok(Reply::set(writer, Nullable::some(state))?)
                     }
                     // LockType (id=1): DlLockType
                     x if x == door_lock::AttributeId::LockType as u16 => {
-                        Reply::set(writer, DlLockType::DeadBolt)
+                        Ok(Reply::set(writer, DlLockType::DeadBolt)?)
                     }
                     // ActuatorEnabled (id=2): bool
                     x if x == door_lock::AttributeId::ActuatorEnabled as u16 => {
-                        Reply::set(writer, true)
+                        Ok(Reply::set(writer, true)?)
                     }
                     // AutoRelockTime (id=35): u32
-                    x if x == door_lock::AttributeId::AutoRelockTime as u16 => {
-                        Reply::set(writer, self.unlock_duration_sec.load(Ordering::Relaxed))
-                    }
+                    x if x == door_lock::AttributeId::AutoRelockTime as u16 => Ok(Reply::set(
+                        writer,
+                        self.unlock_duration_sec.load(Ordering::Relaxed),
+                    )?),
                     // OperatingMode (id=37): OperatingModeEnum
                     x if x == door_lock::AttributeId::OperatingMode as u16 => {
-                        Reply::set(writer, OperatingModeEnum::Normal)
+                        Ok(Reply::set(writer, OperatingModeEnum::Normal)?)
                     }
                     // SupportedOperatingModes (id=38): DlSupportedOperatingModes (0xFFF6 = Normal mode supported)
-                    x if x == door_lock::AttributeId::SupportedOperatingModes as u16 => {
-                        Reply::set(writer, DlSupportedOperatingModes::from_bits_retain(0xFFF6))
-                    }
+                    x if x == door_lock::AttributeId::SupportedOperatingModes as u16 => Ok(
+                        Reply::set(writer, DlSupportedOperatingModes::from_bits_retain(0xFFF6))?,
+                    ),
                     // RequirePINforRemoteOperation (id=51): bool (false = remote unlock allowed without PIN)
                     x if x == door_lock::AttributeId::RequirePINforRemoteOperation as u16 => {
-                        Reply::set(writer, false)
+                        Ok(Reply::set(writer, false)?)
                     }
-                    _ => Err(ErrorCode::AttributeNotFound.into()),
+                    _ => Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedAttribute).into()),
                 }
             }
         } else {
@@ -201,14 +203,17 @@ impl AsyncHandler for IntercomDoorLock {
         }
     }
 
-    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), DmError> {
         ctx.attr().check_dataver(self.dataver.get())?;
         match ctx.attr().attr_id as u16 {
             // AutoRelockTime (id=35) - allow controllers to configure auto-relock
             x if x == door_lock::AttributeId::AutoRelockTime as u16 => {
-                let val = ctx.data().u32().map_err(|_| ErrorCode::InvalidDataType)?;
+                let val = ctx
+                    .data()
+                    .u32()
+                    .map_err(|_| DmErrorCode::Status(ImStatusErrorCode::InvalidDataType))?;
                 if !intercom_core::config::is_valid_door_unlock_duration(val) {
-                    return Err(ErrorCode::ConstraintError.into());
+                    return Err(DmErrorCode::Status(ImStatusErrorCode::ConstraintError).into());
                 }
                 self.unlock_duration_sec.store(val, Ordering::Relaxed);
                 self.dataver.changed();
@@ -218,11 +223,15 @@ impl AsyncHandler for IntercomDoorLock {
             }
             // RequirePINforRemoteOperation (id=51) - allow controllers to configure PIN requirement
             x if x == door_lock::AttributeId::RequirePINforRemoteOperation as u16 => Ok(()),
-            _ => Err(ErrorCode::AttributeNotFound.into()),
+            _ => Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedAttribute).into()),
         }
     }
 
-    async fn invoke(&self, ctx: impl InvokeContext, _reply: impl InvokeReply) -> Result<(), Error> {
+    async fn invoke(
+        &self,
+        ctx: impl InvokeContext,
+        _reply: impl InvokeReply,
+    ) -> Result<(), DmError> {
         match ctx.cmd().cmd_id as u16 {
             // LockDoor (id=0)
             x if x == door_lock::CommandId::LockDoor as u16 => {
@@ -259,7 +268,7 @@ impl AsyncHandler for IntercomDoorLock {
 
                 Ok(())
             }
-            _ => Err(ErrorCode::CommandNotFound.into()),
+            _ => Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedCommand).into()),
         }
     }
 

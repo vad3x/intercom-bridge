@@ -1,6 +1,7 @@
 use intercom_firmware::reset::PartitionedKvBlobStore;
-use rs_matter::error::Error;
-use rs_matter::persist::{KvBlobStore, BASIC_INFO_KEY, NETWORKS_KEY};
+use rs_matter::persist::{
+    KvBlobStore, PersistError, PersistErrorCode, BASIC_INFO_KEY, NETWORKS_KEY,
+};
 
 // Mock in-memory KvBlobStore for testing
 struct MockKvStore {
@@ -16,10 +17,10 @@ impl MockKvStore {
 }
 
 impl KvBlobStore for MockKvStore {
-    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, Error> {
+    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, PersistError> {
         for (_, data, len) in &self.items {
             if data.is_some() && *len > buf.len() {
-                return Err(rs_matter::error::ErrorCode::BufferTooSmall.into());
+                return Err(PersistErrorCode::BufferTooSmall.into());
             }
         }
         for (k, data, len) in &self.items {
@@ -33,7 +34,7 @@ impl KvBlobStore for MockKvStore {
         Ok(None)
     }
 
-    fn store(&mut self, key: u16, data: &[u8], _buf: &mut [u8]) -> Result<(), Error> {
+    fn store(&mut self, key: u16, data: &[u8], _buf: &mut [u8]) -> Result<(), PersistError> {
         for (k, stored, len) in &mut self.items {
             if *k == key || stored.is_none() {
                 *k = key;
@@ -47,10 +48,10 @@ impl KvBlobStore for MockKvStore {
         panic!("Mock store full");
     }
 
-    fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), Error> {
+    fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), PersistError> {
         for (_, data, len) in &self.items {
             if data.is_some() && *len > buf.len() {
-                return Err(rs_matter::error::ErrorCode::BufferTooSmall.into());
+                return Err(PersistErrorCode::BufferTooSmall.into());
             }
         }
         for (k, stored, len) in &mut self.items {
@@ -307,10 +308,7 @@ fn test_partitioned_kv_store_buffer_too_small_returns_error() {
 
     // Assert
     assert!(result.is_err());
-    assert_eq!(
-        result.unwrap_err().code(),
-        rs_matter::error::ErrorCode::BufferTooSmall
-    );
+    assert_eq!(result.unwrap_err().code(), PersistErrorCode::BufferTooSmall);
 }
 
 #[test]

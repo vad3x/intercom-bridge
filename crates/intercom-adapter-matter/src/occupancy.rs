@@ -14,10 +14,10 @@ use embassy_sync::signal::Signal;
 use log::info;
 
 use rs_matter::dm::{
-    AsyncHandler, Cluster, Dataver, DeviceType, HandlerContext, MatchContext, ReadContext,
-    ReadReply, Reply, WriteContext,
+    AsyncHandler, Cluster, Dataver, DeviceType, DmError, DmErrorCode, HandlerContext,
+    ImStatusErrorCode, MatchContext, ReadContext, ReadReply, Reply, WriteContext,
 };
-use rs_matter::error::{Error, ErrorCode};
+use rs_matter::error::Error;
 use rs_matter::with;
 
 use super::readiness::ClusterReadinessBarrier;
@@ -104,7 +104,7 @@ impl MatterCluster for IntercomOccupancy {
 }
 
 impl AsyncHandler for IntercomOccupancy {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.config.readiness.mark_ring_ready(ctx.attr().fab_idx);
 
         if let Some(writer) = reply.with_dataver(self.dataver.get())? {
@@ -119,17 +119,17 @@ impl AsyncHandler for IntercomOccupancy {
                         } else {
                             OccupancyBitmap::empty()
                         };
-                        Reply::set(writer, value)
+                        Ok(Reply::set(writer, value)?)
                     }
                     // OccupancySensorType (id=1): OccupancySensorTypeEnum
                     x if x == occupancy_sensing::AttributeId::OccupancySensorType as u16 => {
-                        Reply::set(writer, OccupancySensorTypeEnum::PIR)
+                        Ok(Reply::set(writer, OccupancySensorTypeEnum::PIR)?)
                     }
                     // OccupancySensorTypeBitmap (id=2): OccupancySensorTypeBitmap
                     x if x == occupancy_sensing::AttributeId::OccupancySensorTypeBitmap as u16 => {
-                        Reply::set(writer, OccupancySensorTypeBitmap::PIR)
+                        Ok(Reply::set(writer, OccupancySensorTypeBitmap::PIR)?)
                     }
-                    _ => Err(ErrorCode::AttributeNotFound.into()),
+                    _ => Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedAttribute).into()),
                 }
             }
         } else {
@@ -137,10 +137,10 @@ impl AsyncHandler for IntercomOccupancy {
         }
     }
 
-    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), DmError> {
         ctx.attr().check_dataver(self.dataver.get())?;
         // None of our OccupancySensing attributes are writable
-        Err(ErrorCode::AttributeNotFound.into())
+        Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedAttribute).into())
     }
 
     // OccupancySensing has no commands

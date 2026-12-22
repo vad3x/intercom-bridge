@@ -5,7 +5,6 @@ use core::sync::atomic::{AtomicU8, Ordering};
 use edf_ota::driver::FlashOtaDriver;
 use esp_alloc::heap_allocator;
 use esp_hal::ram;
-use esp_metadata_generated::memory_range;
 use intercom_adapter_gpio::boot_button::{GpioBootButtonConfig, GpioBootButtonDriver};
 use intercom_adapter_gpio::door::{GpioDoorConfig, GpioDoorDriver};
 use intercom_adapter_gpio::led::GpioLedDriver;
@@ -18,14 +17,13 @@ use super::wireless::{enet_iface, init_esp_network, BoardWireless};
 use super::C6Peripherals;
 use crate::config;
 
-const RECLAIMED_RAM: usize =
-    memory_range!("DRAM2_UNINIT").end - memory_range!("DRAM2_UNINIT").start;
+const RECLAIMED_RAM: usize = esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 
 /// Hardware drivers wired for the ESP32-C6 board.
 pub struct BoardHardware {
     pub wireless: BoardWireless,
     pub enet_iface: rs_matter_embassy::enet::net::iface::Iface<'static>,
-    pub enet_runner: rs_matter_embassy::enet::net::Runner<'static>,
+    pub enet_runner: rs_matter_embassy::enet::EnetRunner<'static>,
     pub ring: GpioRingDriver,
     pub door: GpioDoorDriver,
     pub indicator: &'static GpioLedDriver,

@@ -4,7 +4,7 @@ Guidelines for AI agents working on the Smart Intercom codebase.
 
 ## Rust Usage
 
-For Rust and Cargo commands, use `mise`. The repositories pin Rust 1.99.1 and Bun 1.3.14 in `mise.toml`; the firmware target is `riscv32imac-unknown-none-elf` for ESP32-C6. `rust-analyzer` is pinned there too so editor and MCP integrations never resolve an uninstalled mise shim.
+For Rust and Cargo commands, use `mise`. The repositories pin Rust 1.100.1 and Bun 1.3.14 in `mise.toml`; the firmware target is `riscv32imac-unknown-none-elf` for ESP32-C6. `rust-analyzer` is pinned there too so editor and MCP integrations never resolve an uninstalled mise shim.
 
 ## Project Overview
 
@@ -242,7 +242,7 @@ intercom-bridge/
 │   └── monitor.py                  # Non-intrusive serial monitor without chip reset
 ├── GLOSSARY.md                     # Ubiquitous domain vocabulary
 ├── Cargo.toml                      # Virtual workspace root manifest
-├── rust-toolchain.toml             # Rust 1.99.1 + riscv32imac target
+├── rust-toolchain.toml             # Rust 1.100.1 + riscv32imac target
 ├── .cargo/config.toml              # Build target, runner, build-std
 └── partitions.csv                  # Flash partition layout
 ```
@@ -652,8 +652,8 @@ Key crates (see `Cargo.toml` for full list):
 
 Patched crates (via `[patch.crates-io]` in `Cargo.toml`):
 
-- `rs-matter` → `sysgrok/rs-matter` `next` branch
-- `rs-matter-stack` → `sysgrok/rs-matter-stack` `next` branch
+- `rs-matter` → `project-chip/rs-matter`, pinned to an upstream `main` revision
+- `rs-matter-stack` → same `project-chip/rs-matter` revision
 - `openthread` → `sysgrok/openthread`
 
 ## Testing Changes

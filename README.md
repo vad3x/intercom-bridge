@@ -74,7 +74,7 @@ See [GLOSSARY.md](GLOSSARY.md) for domain terminology and architecture definitio
 
 ### Prerequisites
 
-- [mise](https://mise.jdx.dev/) (selects the pinned Rust 1.99.1 and Bun 1.3.14 toolchains; firmware targets RISC-V `riscv32imac-unknown-none-elf`)
+- [mise](https://mise.jdx.dev/) (selects the pinned Rust 1.100.1 and Bun 1.3.14 toolchains; firmware targets RISC-V `riscv32imac-unknown-none-elf`)
 - [espflash](https://github.com/esp-rs/espflash) (`cargo install espflash`)
 
 ### 1. Run Host Unit Tests

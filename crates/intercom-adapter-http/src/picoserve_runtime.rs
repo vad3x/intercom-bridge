@@ -71,15 +71,16 @@ impl picoserve::io::Write for XarxaTcpWriteHalf<'_, '_> {
         &mut self,
         f: F,
     ) -> Result<Res, Self::Error> {
+        let mut result = None;
         self.0
             .write_with(|buffer| {
                 let mut buffer = picoserve::mem::BorrowedBuffer::new(buffer);
-                let result = f(buffer.unfilled());
-                let written = buffer.filled().len();
-                (written, result)
+                result = Some(f(buffer.unfilled()));
+                buffer.filled().len()
             })
             .await
-            .map_err(XarxaIoError)
+            .map_err(XarxaIoError)?;
+        Ok(result.expect("a successful write runs the closure"))
     }
 }
 

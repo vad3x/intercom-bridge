@@ -14,11 +14,11 @@ embassy-sync = { workspace = true }
 embassy-futures = { workspace = true }
 embassy-time = { workspace = true, features = ["generic-queue-8"] }
 rs-matter = { workspace = true }
-rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a2dd866d0497427d7111fbfc89cd4a1812c6f7d8", default-features = false, features = ["esp", "trouble", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
+rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a53c51984a0c7331e002823c90a2ac8d711468eb", default-features = false, features = ["esp", "trouble", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
 esp-radio = { workspace = true, features = ["ble", "coex", "log-04", "unstable", "esp32c6"] }
 esp-hal = { workspace = true, features = ["log-04", "unstable", "esp32c6"] }
 esp-rtos = { workspace = true, features = ["esp-radio", "embassy", "esp32c6"] }
-esp-alloc = { workspace = true }
+esp-alloc = { workspace = true, features = ["esp32c6"] }
 embedded-storage = { workspace = true }
 embedded-storage-async = { workspace = true }
 static_cell = { workspace = true }
