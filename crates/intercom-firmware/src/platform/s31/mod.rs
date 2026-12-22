@@ -120,7 +120,8 @@ mod target_init {
                 ));
             }
 
-            let timg0 = esp_hal::timer::timg::TimerGroup::new(peripherals.TIMG0);
+            let mut timg0 = esp_hal::timer::timg::TimerGroup::new(peripherals.TIMG0);
+            edf_diag::start_startup_watchdog(&mut timg0.wdt);
             esp_rtos::start(timg0.timer0);
             Self::force_bus_relays_low();
 

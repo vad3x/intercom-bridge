@@ -142,20 +142,45 @@ pub(crate) mod target {
         }
     }
 
+    /// Go back to the previous firmware if this update already restarted without being confirmed.
+    ///
+    /// Runs before the log timer starts, so it prints instead of logging.
+    pub fn roll_back_failed_update() {
+        #[cfg(not(feature = "ota-disabled"))]
+        {
+            use super::PlatformDriver;
+            use edf_ota::BootDecision;
+
+            match edf_ota::bootloader::begin_boot() {
+                Ok(BootDecision::Normal) => {}
+                Ok(BootDecision::Trial) => {
+                    esp_println::println!("Update on trial until it is confirmed");
+                }
+                Ok(BootDecision::RolledBack) => {
+                    esp_println::println!(
+                        "Update failed to start; restarting the previous firmware"
+                    );
+                    super::ActivePlatform::software_reset();
+                }
+                Err(error) => {
+                    esp_println::println!("Failed to check the update state: {error:?}");
+                }
+            }
+        }
+    }
+
     pub fn mark_running_slot_valid() {
         #[cfg(not(feature = "ota-disabled"))]
         {
             if let Err(e) = edf_ota::bootloader::mark_running_slot_valid() {
                 log::warn!("Failed to mark running slot valid: {:?}", e);
             } else {
-                log::info!("Running firmware slot confirmed valid (rollback watchdog cancelled)");
+                log::info!("Running firmware slot confirmed valid (rollback cancelled)");
             }
         }
         #[cfg(feature = "ota-disabled")]
         {
-            log::info!(
-                "OTA rollback watchdog check skipped (OTA updates disabled on this profile)"
-            );
+            log::info!("OTA rollback check skipped (OTA updates disabled on this profile)");
         }
     }
 }

@@ -105,6 +105,8 @@ async fn main(spawner: Spawner) {
         custom_halt();
     }
 
+    platform::roll_back_failed_update();
+
     // Log timestamps read the system timer, which the ESP32-S31 clocks only after init.
     let wdt_reset = ActivePlatform::is_wdt_reset();
     let (mut platform, platform_drivers) = ActivePlatform::init();
