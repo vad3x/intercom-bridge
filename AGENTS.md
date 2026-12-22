@@ -121,7 +121,7 @@ Before building a **final release** for OTA deployment:
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    ```
-   (`edf-build` embeds the nearest reachable `vX.Y.Z` tag into `SW_VER_STR` and Matter `SW_VER`.)
+   (`edf-build` embeds the nearest reachable `vX.Y.Z` tag into `SW_VER_STR` and Matter `SW_VER`. `MAJOR` names the hardware generation, `1` for Intercom v1, and changes only with a new tag; breaking changes bump `MINOR`.)
 
 Always deploy `--release` builds for OTA to ensure optimal performance and code size within partition boundaries:
 
