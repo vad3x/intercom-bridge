@@ -38,6 +38,13 @@ impl<M, S> PartitionedKvBlobStore<M, S> {
 #[allow(dead_code)]
 pub type PartitionedWifiStore<M, S> = PartitionedKvBlobStore<M, S>;
 
+/// Buffer size for any access to the system partition.
+///
+/// The flash store reads neighboring records into the caller's buffer, so it must hold the
+/// largest record in the partition (a 512-byte failure summary plus its key), not just the
+/// value being accessed. A smaller one makes loads fail and settings fall back to defaults.
+const SYSTEM_KV_BUF_LEN: usize = 1024;
+
 fn is_system_key(key: u16) -> bool {
     key == NETWORKS_KEY || key == crate::config::DOOR_DURATION_KEY
 }
@@ -73,7 +80,7 @@ impl<M: KvBlobStore, S: KvBlobStore> KvBlobStore for PartitionedKvBlobStore<M, S
 /// Falls back to [`intercom_core::config::DEFAULT_DOOR_UNLOCK_DURATION_SEC`] if the key
 /// is missing, corrupted, or outside domain valid bounds [1, 30].
 pub fn load_door_duration<S: KvBlobStore>(store: &mut S) -> u32 {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     match store.load(crate::config::DOOR_DURATION_KEY, &mut buf) {
         Ok(Some(slice)) if slice.len() >= 4 => {
             let val = u32::from_le_bytes(slice[..4].try_into().unwrap());
@@ -91,7 +98,7 @@ pub fn load_door_duration<S: KvBlobStore>(store: &mut S) -> u32 {
 ///
 /// Clamps duration to domain valid bounds [1, 30] before persisting.
 pub fn save_door_duration<S: KvBlobStore>(store: &mut S, duration_sec: u32) -> Result<(), ()> {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     let clamped = intercom_core::config::clamp_door_unlock_duration(duration_sec);
     let bytes = clamped.to_le_bytes();
     store
@@ -120,7 +127,7 @@ pub fn persist_door_duration(duration_sec: u32) {
 
 /// Save a failure diagnostic summary into `store` under `LAST_FAILURE_KEY` (truncated to 512 bytes).
 pub fn save_last_failure_into<S: KvBlobStore>(store: &mut S, summary: &str) -> Result<(), ()> {
-    let mut scratch = [0u8; 1024];
+    let mut scratch = [0u8; SYSTEM_KV_BUF_LEN];
     let bytes = summary.as_bytes();
     let max_len = bytes.len().min(512);
     let mut end = max_len;
@@ -181,7 +188,7 @@ pub fn clear_persisted_last_failure() {
     {
         let system_flash = EspFlash::new(crate::config::SYSTEM_KVS_RANGE);
         let mut store = SeqMapKvBlobStore::new(system_flash, crate::config::SYSTEM_KVS_RANGE);
-        let mut scratch = [0u8; 1024];
+        let mut scratch = [0u8; SYSTEM_KV_BUF_LEN];
         let _ = store.remove(crate::config::LAST_FAILURE_KEY, &mut scratch);
     }
 }

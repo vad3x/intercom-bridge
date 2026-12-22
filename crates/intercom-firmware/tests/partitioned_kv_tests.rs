@@ -14,15 +14,27 @@ impl MockKvStore {
             items: [(0, None, 0); 8],
         }
     }
+
+    /// Fail like the flash store, which reads whole neighboring records (key included,
+    /// padded to the flash word) into the caller's buffer.
+    fn check_buffer(&self, buf: &[u8]) -> Result<(), PersistError> {
+        const KEY_LEN: usize = 2;
+        const WORD_LEN: usize = 4;
+
+        let fits = self.items.iter().all(|(_, data, len)| {
+            data.is_none() || (KEY_LEN + len).next_multiple_of(WORD_LEN) <= buf.len()
+        });
+        if fits {
+            Ok(())
+        } else {
+            Err(PersistErrorCode::BufferTooSmall.into())
+        }
+    }
 }
 
 impl KvBlobStore for MockKvStore {
     fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, PersistError> {
-        for (_, data, len) in &self.items {
-            if data.is_some() && *len > buf.len() {
-                return Err(PersistErrorCode::BufferTooSmall.into());
-            }
-        }
+        self.check_buffer(buf)?;
         for (k, data, len) in &self.items {
             if *k == key {
                 if let Some(bytes) = data {
@@ -34,7 +46,8 @@ impl KvBlobStore for MockKvStore {
         Ok(None)
     }
 
-    fn store(&mut self, key: u16, data: &[u8], _buf: &mut [u8]) -> Result<(), PersistError> {
+    fn store(&mut self, key: u16, data: &[u8], buf: &mut [u8]) -> Result<(), PersistError> {
+        self.check_buffer(buf)?;
         for (k, stored, len) in &mut self.items {
             if *k == key || stored.is_none() {
                 *k = key;
@@ -49,11 +62,7 @@ impl KvBlobStore for MockKvStore {
     }
 
     fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), PersistError> {
-        for (_, data, len) in &self.items {
-            if data.is_some() && *len > buf.len() {
-                return Err(PersistErrorCode::BufferTooSmall.into());
-            }
-        }
+        self.check_buffer(buf)?;
         for (k, stored, len) in &mut self.items {
             if *k == key {
                 *stored = None;
@@ -395,4 +404,22 @@ fn test_load_door_duration_succeeds_when_larger_network_key_stored() {
     intercom_firmware::reset::save_door_duration(&mut store, 10).unwrap();
     let loaded = intercom_firmware::reset::load_door_duration(&mut store);
     assert_eq!(loaded, 10, "Expected 10 but got {}", loaded);
+}
+
+#[test]
+fn door_duration_survives_a_full_length_failure_record() {
+    // Arrange
+    const FAILURE_KEY: u16 = intercom_firmware::config::LAST_FAILURE_KEY;
+    let mut store = MockKvStore::new();
+    store
+        .store(FAILURE_KEY, &[b'x'; 512], &mut [0u8; 1024])
+        .unwrap();
+
+    // Act
+    let saved = intercom_firmware::reset::save_door_duration(&mut store, 7);
+    let loaded = intercom_firmware::reset::load_door_duration(&mut store);
+
+    // Assert
+    assert!(saved.is_ok());
+    assert_eq!(loaded, 7);
 }
