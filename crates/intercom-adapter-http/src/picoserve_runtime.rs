@@ -3,6 +3,8 @@
 use embassy_futures::select::{select, Either};
 use embassy_net::tcp::{Error as TcpError, TcpReader, TcpSocket, TcpWriter};
 
+use crate::config::CLOSE_LINGER_TIMEOUT;
+
 /// Marker runtime type decoupling `picoserve` from its `smoltcp`-tied `embassy` feature.
 pub struct XarxaEmbassyRuntime;
 
@@ -71,15 +73,16 @@ impl picoserve::io::Write for XarxaTcpWriteHalf<'_, '_> {
         &mut self,
         f: F,
     ) -> Result<Res, Self::Error> {
+        let mut result = None;
         self.0
             .write_with(|buffer| {
                 let mut buffer = picoserve::mem::BorrowedBuffer::new(buffer);
-                let result = f(buffer.unfilled());
-                let written = buffer.filled().len();
-                (written, result)
+                result = Some(f(buffer.unfilled()));
+                buffer.filled().len()
             })
             .await
-            .map_err(XarxaIoError)
+            .map_err(XarxaIoError)?;
+        Ok(result.expect("a successful write runs the closure"))
     }
 }
 
@@ -138,15 +141,9 @@ impl<'s, 'd> picoserve::io::Socket<XarxaEmbassyRuntime> for XarxaPicoserveSocket
                 core::future::pending::<Result<(), TcpError>>().await
             };
 
-            match select(
-                timer.run_with_timeout(timeouts.read_request, discard_fut),
-                flush_fut,
-            )
-            .await
-            {
+            match select(linger_for_peer_close(timer, discard_fut), flush_fut).await {
                 Either::First(res) => {
-                    res.map_err(picoserve::Error::ReadTimeout)?
-                        .map_err(|e| picoserve::Error::Read(XarxaIoError(e)))?;
+                    res.map_err(|e| picoserve::Error::Read(XarxaIoError(e)))?;
                 }
                 Either::Second(res) => {
                     res.map_err(|e| picoserve::Error::Write(XarxaIoError(e)))?;
@@ -159,5 +156,54 @@ impl<'s, 'd> picoserve::io::Socket<XarxaEmbassyRuntime> for XarxaPicoserveSocket
             .await
             .map_err(picoserve::Error::WriteTimeout)?
             .map_err(|e| picoserve::Error::Write(XarxaIoError(e)))
+    }
+}
+
+/// Waits for the peer to close its side, but no longer than [`CLOSE_LINGER_TIMEOUT`].
+///
+/// Browsers keep answered connections half-open. Each one holds an HTTP worker, so a peer that
+/// never closes must not count as an error or block the server.
+async fn linger_for_peer_close<T: picoserve::Timer<XarxaEmbassyRuntime>, E>(
+    timer: &T,
+    peer_closed: impl core::future::Future<Output = Result<(), E>>,
+) -> Result<(), E> {
+    timer
+        .run_with_timeout(to_pico_duration(CLOSE_LINGER_TIMEOUT), peer_closed)
+        .await
+        .unwrap_or(Ok(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embassy_time::{Duration, Instant};
+
+    #[test]
+    fn peer_that_never_closes_releases_the_worker_after_the_linger_time() {
+        // Arrange
+        let never_closes = core::future::pending::<Result<(), TcpError>>();
+        let started = Instant::now();
+
+        // Act
+        let result =
+            futures::executor::block_on(linger_for_peer_close(&XarxaEmbassyTimer, never_closes));
+
+        // Assert
+        assert!(result.is_ok());
+        assert!(started.elapsed() < CLOSE_LINGER_TIMEOUT + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn peer_that_closes_releases_the_worker_at_once() {
+        // Arrange
+        let closes = core::future::ready(Ok::<(), TcpError>(()));
+        let started = Instant::now();
+
+        // Act
+        let result = futures::executor::block_on(linger_for_peer_close(&XarxaEmbassyTimer, closes));
+
+        // Assert
+        assert!(result.is_ok());
+        assert!(started.elapsed() < CLOSE_LINGER_TIMEOUT);
     }
 }

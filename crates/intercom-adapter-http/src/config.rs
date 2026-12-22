@@ -96,7 +96,13 @@ pub const DEFAULT_PORT: u16 = 8080;
 pub const DEFAULT_TARPIT_DELAY: Duration = Duration::from_secs(5);
 
 /// Default timeout for waiting for the first byte of a new request.
-pub const DEFAULT_START_READ_TIMEOUT: Duration = Duration::from_secs(10);
+///
+/// Browsers open spare connections and leave them silent. Each one holds an HTTP worker for
+/// this long, so keep it short.
+pub const DEFAULT_START_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a worker waits for the peer to close an answered connection.
+pub const CLOSE_LINGER_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Default timeout for waiting for the first byte of a persistent keep-alive request.
 pub const DEFAULT_PERSISTENT_START_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -133,7 +139,13 @@ pub const TCP_RX_BUFFER_SIZE: usize = 4096;
 #[cfg(not(feature = "large-ota-buffers"))]
 pub const TCP_RX_BUFFER_SIZE: usize = 1024;
 
+/// Per-worker TCP transmit window (4 KiB on targets with PSRAM/extra SRAM). It limits the
+/// bytes in flight per round trip, so real-time audio needs room for several frames.
+#[cfg(feature = "large-ota-buffers")]
+pub const TCP_TX_BUFFER_SIZE: usize = 4096;
+
 /// Per-worker TCP transmit window (512 B), enough for a complete audio frame.
+#[cfg(not(feature = "large-ota-buffers"))]
 pub const TCP_TX_BUFFER_SIZE: usize = 512;
 
 /// Per-worker request-header buffer (1 KiB); request bodies are streamed.
@@ -147,3 +159,41 @@ pub const LOG_BUFFER_SIZE: usize = 4096;
 
 /// Size of the temporary chunk buffer used when writing response streams (1 KiB).
 pub const STREAM_WRITE_BUFFER_SIZE: usize = 1024;
+
+#[cfg(all(test, feature = "large-ota-buffers"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transmit_window_holds_several_audio_frames() {
+        // Arrange
+        const WS_HEADER_LEN: usize = 4;
+        let wire_frame = intercom_media::AUDIO_FRAME_SAMPLES + WS_HEADER_LEN;
+
+        // Act
+        let frames_in_flight = TCP_TX_BUFFER_SIZE / wire_frame;
+
+        // Assert
+        assert!(
+            frames_in_flight >= 4,
+            "only {frames_in_flight} audio frame(s) fit per round trip"
+        );
+    }
+}
+
+#[cfg(test)]
+mod worker_release_tests {
+    use super::*;
+
+    #[test]
+    fn silent_or_unclosed_connections_free_their_worker_within_seconds() {
+        // Arrange
+        let longest_acceptable_block = Duration::from_secs(4);
+
+        // Act
+        let blocked = DEFAULT_START_READ_TIMEOUT + CLOSE_LINGER_TIMEOUT;
+
+        // Assert
+        assert!(blocked <= longest_acceptable_block);
+    }
+}
