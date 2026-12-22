@@ -94,7 +94,7 @@ def app_partition_capacity(partition_table: Path, app_partition: str) -> int:
 
 
 def image_profile(chip: str, flash_size: str, partition_table: Path, app_partition: str) -> OtaImageProfile:
-    chip_ids = {"esp32c6": 0x000D, "esp32s3": 0x0009}
+    chip_ids = {"esp32c6": 0x000D}
     try:
         chip_id = chip_ids[chip]
     except KeyError as error:
@@ -613,12 +613,12 @@ def tag_deployed_device(repo_dir: Path, device: DiscoveredDevice) -> Optional[st
 class OtaImageProfileTests(unittest.TestCase):
     def test_uses_selected_chip_layout_and_slot_capacity(self) -> None:
         profile = OtaImageProfile(
-            chip="esp32s3",
+            chip="esp32c6",
             flash_size="16mb",
             partition_table=Path("partitions.csv"),
             target_app_partition="ota_0",
             max_app_slot_size=0x350000,
-            image_chip_id=0x0009,
+            image_chip_id=0x000D,
         )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -635,24 +635,24 @@ class OtaImageProfileTests(unittest.TestCase):
                 convert_elf_to_bin(elf, profile)
 
             command = run.call_args.args[0]
-            self.assertEqual(command[command.index("--chip") + 1], "esp32s3")
+            self.assertEqual(command[command.index("--chip") + 1], "esp32c6")
             self.assertEqual(command[command.index("--flash-size") + 1], "16mb")
             self.assertNotIn("--partition-table", command)
             self.assertNotIn("--target-app-partition", command)
             self.assertEqual(profile.partition_table, Path("partitions.csv"))
             self.assertEqual(profile.target_app_partition, "ota_0")
 
-        valid_s3_header = bytearray(24)
-        valid_s3_header[0] = 0xE9
-        valid_s3_header[12:14] = (0x0009).to_bytes(2, "little")
-        profile.validate_image(bytes(valid_s3_header), 1024)
+        valid_header = bytearray(24)
+        valid_header[0] = 0xE9
+        valid_header[12:14] = (0x000D).to_bytes(2, "little")
+        profile.validate_image(bytes(valid_header), 1024)
 
-        wrong_chip_header = bytearray(valid_s3_header)
-        wrong_chip_header[12:14] = (0x000D).to_bytes(2, "little")
+        wrong_chip_header = bytearray(valid_header)
+        wrong_chip_header[12:14] = (0xFFFE).to_bytes(2, "little")
         with self.assertRaises(ValueError):
             profile.validate_image(bytes(wrong_chip_header), 1024)
         with self.assertRaises(ValueError):
-            profile.validate_image(bytes(valid_s3_header), profile.max_app_slot_size + 1)
+            profile.validate_image(bytes(valid_header), profile.max_app_slot_size + 1)
 
         c6_profile = OtaImageProfile.default()
         self.assertEqual(c6_profile.chip, "esp32c6")
@@ -767,7 +767,7 @@ def main() -> None:
         default=180.0,
         help="HTTP upload timeout in seconds (default: 180.0)",
     )
-    parser.add_argument("--chip", default="esp32c6", choices=("esp32c6", "esp32s3"), help="Image target chip (default: esp32c6)")
+    parser.add_argument("--chip", default="esp32c6", choices=("esp32c6",), help="Image target chip (default: esp32c6)")
     parser.add_argument("--flash-size", default="8mb", help="Target flash size (default: 8mb)")
     parser.add_argument("--partition-table", default=str(DEFAULT_PARTITION_TABLE), help="ESP partition CSV used for capacity preflight")
     parser.add_argument("--target-app-partition", default="ota_0", help="Application partition whose capacity limits the image")

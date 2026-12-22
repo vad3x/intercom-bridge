@@ -14,12 +14,11 @@ fn validate_firmware_target() {
 
     let c6 = std::env::var_os("CARGO_FEATURE_ESP32C6").is_some();
     let s31 = std::env::var_os("CARGO_FEATURE_ESP32S31").is_some();
-    let s3 = std::env::var_os("CARGO_FEATURE_ESP32S3").is_some();
-    if let Err(error) = target_selection::select_target(c6, s31, s3, &target) {
+    if let Err(error) = target_selection::select_target(c6, s31, &target) {
         use target_selection::TargetSelectionError;
         match error {
             TargetSelectionError::NoChipSelected => panic!(
-                "bare-metal target {target} requires exactly one chip feature: esp32c6, esp32s31, or esp32s3"
+                "bare-metal target {target} requires exactly one chip feature: esp32c6 or esp32s31"
             ),
             TargetSelectionError::MultipleChipsSelected => panic!(
                 "bare-metal target {target} requires exactly one chip feature; multiple chip features are enabled"

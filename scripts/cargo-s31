@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Cargo subcommand (`cargo s31 <build|flash>`) for ESP32-S31 firmware.
+#
+# The app runs from PSRAM: from flash, instruction fetches are too slow for
+# real-time audio. This needs espflash 4.7.0 or later to flash the image.
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET="riscv32imafc-unknown-none-elf"
+TARGET_DIR="${INTERCOM_S31_TARGET_DIR:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/s31}"
+FEATURES="esp32s31${INTERCOM_S31_FEATURES:+,$INTERCOM_S31_FEATURES}"
+ESPFLASH="${INTERCOM_ESPFLASH:-espflash}"
+ELF="$TARGET_DIR/$TARGET/release/intercom-bridge"
+
+usage() {
+    cat <<'EOF'
+Usage: cargo s31 <command> [args...]
+
+Commands:
+  build     Build ESP32-S31 release ELF (default)
+  flash     Flash the built ELF, keeping Wi-Fi and Matter credentials
+  flash-audio  Write the test clip (speech, then music) that plays instead of the tone
+
+Environment:
+  INTERCOM_S31_FEATURES  Extra features, e.g. bench-talk-loopback
+  INTERCOM_ESPFLASH      espflash binary to use (4.7.0 or later)
+EOF
+}
+
+require_espflash() {
+    local version
+    version="$("$ESPFLASH" --version | awk '{print $2}')"
+    if [[ "$(printf '4.7.0\n%s\n' "$version" | sort -V | head -1)" != "4.7.0" ]]; then
+        echo "Error: espflash $version cannot flash a PSRAM image; 4.7.0 or later is needed." >&2
+        exit 1
+    fi
+}
+
+cmd="${1:-build}"
+if [[ "$cmd" == "s31" ]]; then
+    shift
+    cmd="${1:-build}"
+fi
+if [[ $# -gt 0 ]]; then
+    shift
+fi
+
+cd "$REPO_ROOT"
+case "$cmd" in
+    build)
+        ESP_HAL_CONFIG_CODE_IN_PSRAM=true cargo build --release -p intercom-firmware \
+            --no-default-features --features "$FEATURES" \
+            --target "$TARGET" --target-dir "$TARGET_DIR" "$@"
+        echo "Built ELF: $ELF"
+        ;;
+    flash)
+        if [[ ! -f "$ELF" ]]; then
+            echo "Error: S31 ELF not found at $ELF. Run 'cargo s31 build' first." >&2
+            exit 1
+        fi
+        require_espflash
+        exec "$ESPFLASH" flash --chip esp32s31 --baud "${INTERCOM_S31_BAUD:-921600}" \
+            --flash-size 16mb --flash-mode dio --flash-freq 80mhz \
+            --partition-table partitions.csv --target-app-partition ota_0 --erase-parts otadata \
+            "$@" "$ELF"
+        ;;
+    flash-audio)
+        assets="$REPO_ROOT/crates/intercom-firmware/assets"
+        image="$(mktemp)"
+        trap 'rm -f "$image"' EXIT
+        python3 -I - "$image" "$assets/test_voice.pcm" "$assets/devkit_test_music.pcm" <<'EOF'
+import struct, sys
+from pathlib import Path
+
+HALF_SECOND = bytes(16_000)  # 16 kHz, 16-bit mono
+pcm = b"".join(Path(clip).read_bytes() + HALF_SECOND for clip in sys.argv[2:])
+pcm = pcm[: len(pcm) // 4 * 4]
+Path(sys.argv[1]).write_bytes(b"ICTA" + struct.pack("<I", len(pcm)) + pcm)
+EOF
+        # TEST_CLIP_RANGE in crates/intercom-firmware/src/platform/test_clip.rs
+        "$ESPFLASH" write-bin --chip esp32s31 --baud "${INTERCOM_S31_BAUD:-921600}" "$@" 0xf00000 "$image"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "Unknown subcommand: $cmd" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

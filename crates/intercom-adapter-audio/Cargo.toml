@@ -7,9 +7,10 @@ description = "TLV320AIC3204 I2C codec driver and 16 kHz ESP32-C6 I2S GDMA audio
 
 [features]
 default = ["esp32c6"]
-esp32c6 = []
-esp32s31 = []
-esp32s3 = []
+esp32c6 = ["i2s"]
+esp32s31 = ["synthetic"]
+i2s = []
+synthetic = []
 bench-talk-loopback = ["intercom-media/bench-talk-loopback"]
 
 [dependencies]

@@ -94,6 +94,13 @@ mise exec -- cargo build -p intercom-firmware
 # Build optimized release firmware binary (recommended for OTA)
 mise exec -- cargo build -p intercom-firmware --release
 
+# ESP32-S31: build (runs from PSRAM), then flash keeping Wi-Fi and Matter credentials.
+# Flashing needs espflash 4.7.0 or later (INTERCOM_ESPFLASH selects another binary).
+mise exec -- cargo s31 build
+mise exec -- cargo s31 flash --port /dev/cu.usbserial-1450
+# Once per board: write the speech and music test clip (without it, the S31 plays a tone):
+mise exec -- cargo s31 flash-audio --port /dev/cu.usbserial-1450
+
 # Build + flash + monitor (via cargo runner in .cargo/config.toml)
 # Note: Runner automatically passes `--partition-table partitions.csv --erase-parts otadata`
 # to guarantee that newly flashed code in `ota_0` boots cleanly without A/B slot confusion.
@@ -139,7 +146,7 @@ Wait until the bridge has joined Wi-Fi and `/api/status` reports `state: Operati
 
 Do not apply `DEFAULT_MAX_LISTEN_DURATION_MS` to `SessionOwner::MatterCall`: the 180-second cap makes the bridge bus report `idle` while Home Assistant still shows the stream's End/Mute controls. Matter WebRTC has its own ICE consent timeout and sends core heartbeats while active. Verify a live Listen call remains active past 180 seconds, and verify it returns to idle after the WebRTC session ends or heartbeats stop. After ending a sustained call, read `WebRTC media benchmark ... min_free_heap_bytes=...` from serial and require at least 32,768 bytes.
 
-### Memory Tuning & Next-Gen Target Migration (ESP32-C61 / ESP32-S3)
+### Memory Tuning & Next-Gen Target Migration (ESP32-S31 / ESP32-C61)
 
 See [`docs/matter-tcp-webrtc-architecture-and-target-migration.md`](file:///Users/vadim/personal/projects/intercom-matter/docs/matter-tcp-webrtc-architecture-and-target-migration.md) for full architecture and memory maps.
 
@@ -321,6 +328,11 @@ intercom-bridge/
 │       └── src/
 │           ├── config.rs           # Hardware version, device info, flash partition layout
 │           ├── main.rs             # Hardware init, peripheral allocation, joins services
+│           ├── platform/           # The only chip-specific code
+│           │   ├── mod.rs          # Picks the active chip; code shared by all chips
+│           │   ├── network.rs      # Wi-Fi and network stack setup shared by all chips
+│           │   ├── c6/             # ESP32-C6: pins, heap, audio, radio, `profile.rs` constants
+│           │   └── s31/            # ESP32-S31: same items as `c6/`
 │           ├── version.rs          # Git and compile-time software versioning
 │           └── utils/
 │               └── uptime_logger.rs# Custom HH:MM:SS.mmm logger
@@ -353,6 +365,7 @@ intercom-bridge/
 | `crates/intercom-adapter-http/src/router.rs` | HTTP request parser and routing engine |
 | `crates/intercom-adapter-http/frontend/` | Solid.js single-page application source (Vite + DaisyUI + Tailwind + Bun) |
 | `crates/intercom-adapter-matter/src/config.rs` | Matter endpoint IDs and serial number formatting |
+| `crates/intercom-firmware/src/platform/` | Chip-specific code. `mod.rs` picks one chip; add chip differences to that chip's folder, not as `cfg(feature = "esp32…")` in shared code |
 | `crates/intercom-firmware/src/config.rs` | Hardware version, product identification, flash layout, and `OTA_PUBLIC_KEY` |
 | `crates/intercom-adapter-matter/src/readiness.rs` | `ClusterReadinessBarrier` — internal Apple Home subscription readiness coordination |
 | `crates/intercom-adapter-matter/src/controller.rs` | `MatterController` — builder pattern for registering clusters + running the Matter stack |

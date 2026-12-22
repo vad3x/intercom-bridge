@@ -1,40 +1,19 @@
-//! ESP32-S3 dual-core flash decorator that parks Core 1 during write/erase.
+//! Flash decorator that parks the other core during write/erase.
 
 use core::ops::Range;
 
 use embedded_storage::nor_flash::ErrorType;
 use embedded_storage_async::nor_flash::{MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use esp_hal::peripherals::CPU_CTRL;
-use esp_hal::system::{is_running, Cpu, CpuControl};
+use esp_hal::system::CpuControl;
 use intercom_adapter_gpio::flash::{EspFlash, EspFlashError};
 
-fn with_other_core_parked<R>(op: impl FnOnce() -> R) -> R {
-    let mut cpu_ctrl = CpuControl::new(unsafe { CPU_CTRL::steal() });
-    let mut parked_cpu = None;
-    for other_cpu in Cpu::other() {
-        if is_running(other_cpu) {
-            unsafe { cpu_ctrl.park_core(other_cpu) };
-            parked_cpu = Some(other_cpu);
-            break;
-        }
-    }
-
-    let result = op();
-
-    if let Some(other_cpu) = parked_cpu {
-        let mut cpu_ctrl = CpuControl::new(unsafe { CPU_CTRL::steal() });
-        cpu_ctrl.unpark_core(other_cpu);
-    }
-
-    result
-}
-
-/// [`EspFlash`] wrapper for ESP32-S3 that parks Core 1 around flash mutations.
-pub struct S3Flash {
+/// [`EspFlash`] wrapper for dual-core chips that parks the other core around flash mutations.
+pub struct ParkedFlash {
     inner: EspFlash,
 }
 
-impl S3Flash {
+impl ParkedFlash {
     pub fn new(range: Range<u32>) -> Self {
         Self {
             inner: EspFlash::new(range),
@@ -46,11 +25,11 @@ impl S3Flash {
     }
 }
 
-impl ErrorType for S3Flash {
+impl ErrorType for ParkedFlash {
     type Error = EspFlashError;
 }
 
-impl ReadNorFlash for S3Flash {
+impl ReadNorFlash for ParkedFlash {
     const READ_SIZE: usize = <EspFlash as ReadNorFlash>::READ_SIZE;
 
     async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), Self::Error> {
@@ -62,7 +41,7 @@ impl ReadNorFlash for S3Flash {
     }
 }
 
-impl NorFlash for S3Flash {
+impl NorFlash for ParkedFlash {
     const WRITE_SIZE: usize = <EspFlash as NorFlash>::WRITE_SIZE;
     const ERASE_SIZE: usize = <EspFlash as NorFlash>::ERASE_SIZE;
 
@@ -75,4 +54,13 @@ impl NorFlash for S3Flash {
     }
 }
 
-impl MultiwriteNorFlash for S3Flash {}
+impl MultiwriteNorFlash for ParkedFlash {}
+
+fn with_other_core_parked<R>(op: impl FnOnce() -> R) -> R {
+    // The guard unparks the other core when it drops. Parking is a no-op while the
+    // other core is not running.
+    let cpu_ctrl = CpuControl::new(unsafe { CPU_CTRL::steal() });
+    let _parked = cpu_ctrl.park_other_core();
+
+    op()
+}

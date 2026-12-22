@@ -28,7 +28,7 @@ use rs_matter::dm::clusters::decl::globals::{
 use rs_matter::dm::clusters::decl::{web_rtc_transport_provider, web_rtc_transport_requestor};
 use rs_matter::dm::devices::DEV_TYPE_AUDIO_DOORBELL;
 use rs_matter::dm::{
-    AsyncHandler, Cluster, ClusterId, Dataver, DeviceType, HandlerContext, InvokeContext,
+    AsyncHandler, Cluster, ClusterId, Dataver, DeviceType, DmError, HandlerContext, InvokeContext,
     InvokeReply, LifecycleOp, MatchContext, ReadContext, ReadReply, WriteContext,
 };
 use rs_matter::error::Error;
@@ -206,15 +206,19 @@ impl MatterCluster for IntercomAudioAvCluster<'_> {
 }
 
 impl AsyncHandler for IntercomAudioAvCluster<'_> {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.0.read(ctx, reply).await
     }
 
-    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), DmError> {
         self.0.write(ctx).await
     }
 
-    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+    async fn invoke(
+        &self,
+        ctx: impl InvokeContext,
+        reply: impl InvokeReply,
+    ) -> Result<(), DmError> {
         self.0.invoke(ctx, reply).await
     }
 
@@ -626,15 +630,19 @@ impl<M: MediaSessionPort + 'static> MatterCluster for IntercomWebRtcProvCluster<
 }
 
 impl<M: MediaSessionPort> AsyncHandler for IntercomWebRtcProvCluster<'_, M> {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.0.read(ctx, reply).await
     }
 
-    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), DmError> {
         self.0.write(ctx).await
     }
 
-    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+    async fn invoke(
+        &self,
+        ctx: impl InvokeContext,
+        reply: impl InvokeReply,
+    ) -> Result<(), DmError> {
         self.0.invoke(ctx, reply).await
     }
 
@@ -687,7 +695,6 @@ mod tests {
     use intercom_core::ports::inbound::{
         CommandChannel, IntercomCommand, IntercomControllerHandle,
     };
-    use rs_matter::dm::clusters::app::audio_av_stream::AudioCodecEnum;
     use rs_matter::dm::clusters::app::webrtc_prov::{
         OfferParams, OutboundWork, WebRtcError, WebRtcHooks,
     };
@@ -856,27 +863,17 @@ mod tests {
         let handle = IntercomControllerHandle::new(commands.sender());
         let receiver = commands.receiver();
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
 
         // Act
         let result = block_on(hooks.on_offer(7, "v=0\r\n", &params(stream_id)));
-        let while_active = audio.handler().deallocate_stream(stream_id);
+        let while_active = block_on(audio.handler().deallocate_stream(stream_id));
         let command = receiver.try_receive().expect("listen command");
         let next_command = receiver.try_receive();
         block_on(hooks.on_end_session(7, WebRTCEndReasonEnum::UserHangup)).expect("end");
-        let after_end = audio.handler().deallocate_stream(stream_id);
+        let after_end = block_on(audio.handler().deallocate_stream(stream_id));
 
         // Assert
         assert_eq!(result.expect("offer").audio_stream_id, Some(stream_id));
@@ -897,24 +894,14 @@ mod tests {
         let commands = CommandChannel::new();
         let handle = IntercomControllerHandle::new(commands.sender());
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         media.answer_length.set(super::MAX_SDP_BYTES + 1);
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
 
         // Act
         let result = block_on(hooks.on_offer(7, "v=0\r\n", &params(stream_id)));
-        let deallocate = audio.handler().deallocate_stream(stream_id);
+        let deallocate = block_on(audio.handler().deallocate_stream(stream_id));
 
         // Assert
         assert_eq!(result, Err(WebRtcError::ResourceExhausted));
@@ -929,17 +916,7 @@ mod tests {
         let commands = CommandChannel::new();
         let handle = IntercomControllerHandle::new(commands.sender());
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         media.fail_offer.set(true);
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
@@ -950,7 +927,7 @@ mod tests {
         // Assert
         assert_eq!(result, Err(WebRtcError::Failure));
         assert_eq!(hooks.active_session(), None);
-        assert!(audio.handler().deallocate_stream(stream_id).is_ok());
+        assert!(block_on(audio.handler().deallocate_stream(stream_id)).is_ok());
     }
 
     #[test]
@@ -959,17 +936,7 @@ mod tests {
         let commands = CommandChannel::new();
         let handle = IntercomControllerHandle::new(commands.sender());
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
         block_on(hooks.on_offer(7, "v=0\r\n", &params(stream_id))).expect("offer");
@@ -977,7 +944,7 @@ mod tests {
         // Act
         let answer = block_on(hooks.next_outbound());
         let end = block_on(hooks.next_outbound());
-        let deallocate = audio.handler().deallocate_stream(stream_id);
+        let deallocate = block_on(audio.handler().deallocate_stream(stream_id));
 
         // Assert
         assert_eq!(answer, OutboundWork::Answer { session_id: 7 });
@@ -1005,17 +972,7 @@ mod tests {
         let handle = IntercomControllerHandle::new(commands.sender());
         let receiver = commands.receiver();
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
         block_on(hooks.on_offer(7, "v=0\r\n", &params(stream_id))).expect("offer");
@@ -1045,17 +1002,7 @@ mod tests {
         let commands = CommandChannel::new();
         let handle = IntercomControllerHandle::new(commands.sender());
         let audio = IntercomAudioAvCluster::new(handle);
-        let stream_id = audio
-            .handler()
-            .allocate_stream(
-                StreamUsageEnum::LiveView,
-                AudioCodecEnum::OPUS,
-                1,
-                16_000,
-                24_000,
-                16,
-            )
-            .expect("allocate audio");
+        let stream_id = block_on(audio.allocate_synthetic_audio_stream()).expect("allocate audio");
         let media = MediaSessionPortMock::new();
         let hooks = IntercomWebRtcHooks::new(handle, &audio, &media);
         block_on(hooks.on_solicit_offer(7, &params(stream_id))).expect("local offer");
@@ -1064,7 +1011,7 @@ mod tests {
         // Act
         let rejected = block_on(hooks.on_answer(7, "invalid SDP"));
         let held = hooks.active_session();
-        let while_pending = audio.handler().deallocate_stream(stream_id);
+        let while_pending = block_on(audio.handler().deallocate_stream(stream_id));
         media.reject_answer.set(false);
         let retry = block_on(hooks.on_answer(7, "valid SDP"));
 

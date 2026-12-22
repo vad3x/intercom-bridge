@@ -48,7 +48,7 @@ impl OpusEncoderConfig {
         dtx: true,
     };
 
-    /// Wideband 16 kHz profile for dual-core / PSRAM targets (ESP32-S3, ESP32-S31).
+    /// Wideband 16 kHz profile for dual-core / PSRAM targets (ESP32-S31).
     pub const WIDEBAND_16KHZ: Self = Self {
         sample_rate_hz: AUDIO_SAMPLE_RATE_HZ,
         bitrate_bps: 24_000,
@@ -79,10 +79,14 @@ pub struct HalfDuplexOpusCodec {
 
 impl HalfDuplexOpusCodec {
     pub const fn new() -> Self {
+        Self::with_encoder_config(OpusEncoderConfig::C6_DEFAULT)
+    }
+
+    pub const fn with_encoder_config(encoder_config: OpusEncoderConfig) -> Self {
         Self {
             arena: [0u64; OPUS_ARENA_U64_WORDS],
             mode: ActiveCodecMode::Uninitialized,
-            encoder_config: OpusEncoderConfig::C6_DEFAULT,
+            encoder_config,
         }
     }
 

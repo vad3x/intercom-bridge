@@ -8,8 +8,8 @@ use rs_matter::dm::clusters::decl::chime::{
 };
 use rs_matter::dm::devices::DEV_TYPE_AUDIO_DOORBELL;
 use rs_matter::dm::{
-    ArrayAttributeRead, AsyncHandler, Cluster, Dataver, DeviceType, HandlerContext, InvokeContext,
-    InvokeReply, LifecycleOp, MatchContext, ReadContext, ReadReply, WriteContext,
+    ArrayAttributeRead, AsyncHandler, Cluster, Dataver, DeviceType, DmError, HandlerContext,
+    InvokeContext, InvokeReply, LifecycleOp, MatchContext, ReadContext, ReadReply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::tlv::TLVBuilderParent;
@@ -52,15 +52,19 @@ impl MatterCluster for IntercomChime {
 }
 
 impl AsyncHandler for IntercomChime {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.0.read(ctx, reply).await
     }
 
-    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), DmError> {
         self.0.write(ctx).await
     }
 
-    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+    async fn invoke(
+        &self,
+        ctx: impl InvokeContext,
+        reply: impl InvokeReply,
+    ) -> Result<(), DmError> {
         self.0.invoke(ctx, reply).await
     }
 
@@ -122,18 +126,18 @@ impl ClusterAsyncHandler for IntercomChimeInner {
         builder: ArrayAttributeRead<ChimeSoundStructArrayBuilder<P>, ChimeSoundStructBuilder<P>>,
     ) -> Result<P, Error> {
         match builder {
-            ArrayAttributeRead::ReadAll(b) => b
+            ArrayAttributeRead::ReadAll(b) => Ok(b
                 .push()?
                 .chime_id(DEFAULT_CHIME_ID)?
                 .name(DEFAULT_CHIME_NAME)?
                 .end()?
-                .end(),
-            ArrayAttributeRead::ReadOne(0, b) => b
+                .end()?),
+            ArrayAttributeRead::ReadOne(0, b) => Ok(b
                 .chime_id(DEFAULT_CHIME_ID)?
                 .name(DEFAULT_CHIME_NAME)?
-                .end(),
+                .end()?),
             ArrayAttributeRead::ReadOne(_, _) => Err(ErrorCode::ConstraintError.into()),
-            ArrayAttributeRead::ReadNone(b) => b.end(),
+            ArrayAttributeRead::ReadNone(b) => Ok(b.end()?),
         }
     }
 

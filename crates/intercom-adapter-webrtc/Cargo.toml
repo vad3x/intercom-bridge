@@ -9,8 +9,9 @@ description = "Bare-metal no_std fixed-point Opus 16 kHz SILK and single-port We
 default = []
 matter-port = ["dep:intercom-adapter-matter"]
 esp32c6 = ["intercom-adapter-matter?/esp32c6"]
-esp32s31 = ["intercom-adapter-matter?/esp32s31"]
-esp32s3 = ["intercom-adapter-matter?/esp32s3"]
+esp32s31 = ["large-jitter-buffer", "intercom-adapter-matter?/esp32s31"]
+# For chips that keep media buffers in PSRAM.
+large-jitter-buffer = []
 
 [dependencies]
 aes = { version = "0.8", default-features = false }

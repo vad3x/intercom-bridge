@@ -22,7 +22,7 @@ esp32c6 = [
     "intercom-adapter-matter/esp32c6",
     "rs-matter-embassy/trouble",
     "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
+    "rs-matter-embassy/large-buffers-4096",
     "intercom-adapter-webrtc/esp32c6",
     "edf-diag/esp32c6",
     "edf-gpio/esp32c6",
@@ -42,8 +42,9 @@ esp32s31 = [
     "intercom-adapter-matter/esp32s31",
     "intercom-adapter-http/large-ota-buffers",
     "intercom-adapter-webrtc/esp32s31",
+    "rs-matter-embassy/trouble",
     "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
+    "rs-matter-embassy/large-buffers-4096",
     "edf-diag/esp32s31",
     "edf-gpio/esp32s31",
     "edf-ota/esp32s31",
@@ -55,30 +56,8 @@ esp32s31 = [
     "esp-println/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
     "esp-metadata-generated/esp32s31",
-]
-esp32s3 = [
-    "intercom-adapter-audio/esp32s3",
-    "intercom-adapter-gpio/esp32s3",
-    "intercom-adapter-matter/esp32s3",
-    "intercom-adapter-http/large-ota-buffers",
-    "intercom-adapter-webrtc/esp32s3",
-    "rs-matter-embassy/trouble",
-    "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
-    "edf-diag/esp32s3",
-    "edf-gpio/esp32s3",
-    "edf-ota/esp32s3",
-    "edf-ota/psram",
-    "dep:esp-wifi-sys-esp32s3",
-    "esp-backtrace/esp32s3",
-    "esp-hal/esp32s3",
-    "esp-rtos/esp32s3",
-    "esp-alloc/esp32s3",
-    "esp-println/esp32s3",
-    "esp-bootloader-esp-idf/esp32s3",
-    "esp-metadata-generated/esp32s3",
     "led-smartled",
-    "esp-hal-smartled/esp32s3",
+    "esp-hal-smartled/esp32s31",
 ]
 bench-talk-loopback = [
     "intercom-media/bench-talk-loopback",
@@ -130,10 +109,9 @@ esp-alloc = { workspace = true }
 esp-println = { workspace = true, features = ["log-04"] }
 esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
 esp-metadata-generated = { workspace = true }
-rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a2dd866d0497427d7111fbfc89cd4a1812c6f7d8", default-features = false, features = ["esp", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
+rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a53c51984a0c7331e002823c90a2ac8d711468eb", default-features = false, features = ["esp", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
 esp-wifi-sys-esp32c6 = { workspace = true, optional = true }
-esp-wifi-sys-esp32s31 = { version = "=0.3.0", optional = true }
-esp-wifi-sys-esp32s3 = { version = "=0.3.0", optional = true }
+esp-wifi-sys-esp32s31 = { version = "=0.4.0", optional = true }
 esp-hal-smartled = { workspace = true, optional = true }
 smart-leds = { workspace = true, optional = true }
 

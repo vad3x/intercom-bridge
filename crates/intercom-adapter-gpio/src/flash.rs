@@ -4,8 +4,8 @@
 //! (in-memory mock). On target (`target_os = "none"`), uses `esp_storage::ll`
 //! (IRAM-placed ROM/SPI flash primitives) instead of
 //! `esp_storage::FlashStorage::new` so `get_flash_size()`'s `SPI1` RDID probe
-//! is not executed from XIP flash (which returns `capacity = 0` on ESP32-S3).
-//! Dual-core platforms (such as ESP32-S3) wrap [`EspFlash`] in a platform
+//! is not executed from XIP flash (which returns `capacity = 0` on some chips).
+//! Dual-core platforms (such as ESP32-S31) wrap [`EspFlash`] in a platform
 //! decorator that parks the secondary core around write/erase operations.
 
 #[cfg(not(target_os = "none"))]

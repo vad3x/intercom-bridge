@@ -5,7 +5,6 @@
 pub enum TargetChip {
     Esp32C6,
     Esp32S31,
-    Esp32S3,
 }
 
 /// Why a feature and target triple cannot produce a supported firmware image.
@@ -23,15 +22,13 @@ pub enum TargetSelectionError {
 pub fn select_target(
     esp32c6: bool,
     esp32s31: bool,
-    esp32s3: bool,
     rust_target: &str,
 ) -> Result<TargetChip, TargetSelectionError> {
-    let selected = match (esp32c6, esp32s31, esp32s3) {
-        (false, false, false) => return Err(TargetSelectionError::NoChipSelected),
-        (true, false, false) => (TargetChip::Esp32C6, "riscv32imac-unknown-none-elf"),
-        (false, true, false) => (TargetChip::Esp32S31, "riscv32imafc-unknown-none-elf"),
-        (false, false, true) => (TargetChip::Esp32S3, "xtensa-esp32s3-none-elf"),
-        _ => return Err(TargetSelectionError::MultipleChipsSelected),
+    let selected = match (esp32c6, esp32s31) {
+        (false, false) => return Err(TargetSelectionError::NoChipSelected),
+        (true, false) => (TargetChip::Esp32C6, "riscv32imac-unknown-none-elf"),
+        (false, true) => (TargetChip::Esp32S31, "riscv32imafc-unknown-none-elf"),
+        (true, true) => return Err(TargetSelectionError::MultipleChipsSelected),
     };
 
     if rust_target != selected.1 {
@@ -55,36 +52,27 @@ mod tests {
             (
                 true,
                 false,
-                false,
                 "riscv32imac-unknown-none-elf",
                 TargetChip::Esp32C6,
             ),
             (
                 false,
                 true,
-                false,
                 "riscv32imafc-unknown-none-elf",
                 TargetChip::Esp32S31,
-            ),
-            (
-                false,
-                false,
-                true,
-                "xtensa-esp32s3-none-elf",
-                TargetChip::Esp32S3,
             ),
         ];
 
         // Act
-        let actual = expected.map(|(c6, s31, s3, target, _)| select_target(c6, s31, s3, target));
+        let actual = expected.map(|(c6, s31, target, _)| select_target(c6, s31, target));
 
         // Assert
-        assert_eq!(actual, expected.map(|(_, _, _, _, chip)| Ok(chip)));
+        assert_eq!(actual, expected.map(|(_, _, _, chip)| Ok(chip)));
 
         // Act
-        let no_chip = select_target(false, false, false, "x86_64-apple-darwin");
-        let multiple_chips = select_target(true, false, true, "riscv32imac-unknown-none-elf");
-        let mismatched_target = select_target(true, false, false, "xtensa-esp32s3-none-elf");
+        let no_chip = select_target(false, false, "x86_64-apple-darwin");
+        let multiple_chips = select_target(true, true, "riscv32imac-unknown-none-elf");
+        let mismatched_target = select_target(true, false, "riscv32imafc-unknown-none-elf");
 
         // Assert
         assert_eq!(no_chip, Err(TargetSelectionError::NoChipSelected));

@@ -13,12 +13,13 @@ use intercom_core::ports::reporter::{IntercomReporter, LockState};
 #[cfg(all(target_os = "none", feature = "led-smartled"))]
 mod backend {
     use core::cell::RefCell;
-    use esp_hal::rmt::Rmt;
+    use esp_hal::rmt::{Rmt, RmtConfig, TxConfig};
     use esp_hal::time::Rate;
     use esp_hal_smartled::{buffer_size, color_order, RmtSmartLeds, WS2812B_TIMING};
     use log::info;
     use smart_leds::SmartLedsWrite;
     pub use smart_leds::RGB8;
+    use static_cell::StaticCell;
 
     pub struct LedSink(
         RefCell<
@@ -35,15 +36,23 @@ mod backend {
     impl LedSink {
         pub fn new(
             rmt_periph: esp_hal::peripherals::RMT<'static>,
+            rmt_channel: esp_hal::peripherals::RMT_CH0<'static>,
             pin: impl esp_hal::gpio::interconnect::PeripheralOutput<'static>,
         ) -> Self {
             info!("DevKitLedDriver: initializing WS2812 RGB LED via RMT");
-            let rmt = Rmt::new(rmt_periph, Rate::from_mhz(80)).expect("RMT init failed");
+            static RMT: StaticCell<Rmt<'static>> = StaticCell::new();
+            let rmt =
+                RMT.init(Rmt::new(rmt_periph, RmtConfig::default()).expect("RMT init failed"));
+            let channel = rmt
+                .tx_channel(
+                    rmt_channel,
+                    TxConfig::default().with_tick_rate(Rate::from_mhz(80)),
+                )
+                .expect("RMT channel init failed");
             let led = RmtSmartLeds::<{ buffer_size::<RGB8>(1) }, _, RGB8, color_order::Grb>::new(
                 WS2812B_TIMING,
-                rmt.channel0,
+                channel,
                 pin,
-                Rate::from_mhz(80),
             )
             .expect("RmtSmartLeds init failed");
             Self(RefCell::new(led))
@@ -116,7 +125,7 @@ pub enum LedCommand {
     Restore,
 }
 
-/// Addressable RGB LED driver for the C6 and S3 DevKit profiles.
+/// Addressable RGB LED driver for the C6 and S31 DevKit profiles.
 pub struct DevKitLedDriver {
     sink: backend::LedSink,
     signal: Signal<CriticalSectionRawMutex, LedCommand>,
@@ -128,10 +137,11 @@ impl DevKitLedDriver {
     #[cfg(all(target_os = "none", feature = "led-smartled"))]
     pub fn new(
         rmt_periph: esp_hal::peripherals::RMT<'static>,
+        rmt_channel: esp_hal::peripherals::RMT_CH0<'static>,
         pin: impl esp_hal::gpio::interconnect::PeripheralOutput<'static>,
     ) -> Self {
         let driver = Self {
-            sink: backend::LedSink::new(rmt_periph, pin),
+            sink: backend::LedSink::new(rmt_periph, rmt_channel, pin),
             signal: Signal::new(),
             current_state: RefCell::new(None),
         };

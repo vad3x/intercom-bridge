@@ -57,6 +57,13 @@ const DTLS_PENDING_DATAGRAMS: usize = 2;
 const DTLS_DATAGRAM_MAX_BYTES: usize = 1_500;
 const MBEDTLS_ERR_SSL_WANT_READ: i32 = -0x6900;
 const RTP_HEADER_BYTES: usize = 12;
+/// Talk packets held for playout. Wi-Fi stalls of over 100 ms deliver their packets in one burst,
+/// and packets beyond this window are dropped. Targets with PSRAM have room for 320 ms.
+#[cfg(feature = "large-jitter-buffer")]
+pub const WEBRTC_JITTER_BUFFER_CAPACITY: usize = 16;
+
+/// Talk packets held for playout.
+#[cfg(not(feature = "large-jitter-buffer"))]
 pub const WEBRTC_JITTER_BUFFER_CAPACITY: usize = 5;
 pub type WebRtcJitterBuffer = JitterBuffer<WEBRTC_JITTER_BUFFER_CAPACITY>;
 const MEDIA_POLL_MS: u64 = 20;
@@ -845,7 +852,7 @@ impl<'a> WebRtcMediaEngine<'a> {
                         sent_any = true;
                         if let Some(peer) = ice.verified_peer_addr() {
                             socket
-                                .send_to(&outbound[..out_length], peer)
+                                .send_slice(&outbound[..out_length], peer)
                                 .await
                                 .map_err(|_| WebRtcMediaError::UdpSend)?;
                         }
@@ -884,10 +891,16 @@ impl<'a> WebRtcMediaEngine<'a> {
                     }
                 }
             }
-            let receive = socket.recv_from(&mut packet[..]);
+            // Copy the datagram out so its network buffer is freed before it is processed.
+            // Datagrams larger than `packet` are dropped.
+            let receive = async {
+                let (datagram, metadata) = socket.recv().await.ok()?;
+                packet.get_mut(..datagram.len())?.copy_from_slice(&datagram);
+                Some((datagram.len(), metadata))
+            };
             let poll = Timer::after_millis(audio_pacer.delay_until_next_ms(now_ms));
             let selected = embassy_futures::select::select(receive, poll).await;
-            if let embassy_futures::select::Either::First(Ok((length, metadata))) = selected {
+            if let embassy_futures::select::Either::First(Some((length, metadata))) = selected {
                 let remote = metadata.remote_addr;
                 let now_ms = Instant::now().as_millis();
                 match classify_rfc7983_packet(&packet[..length]) {
@@ -900,7 +913,7 @@ impl<'a> WebRtcMediaEngine<'a> {
                             &mut response,
                         ) {
                             socket
-                                .send_to(&response[..response_length], remote)
+                                .send_slice(&response[..response_length], remote)
                                 .await
                                 .map_err(|_| WebRtcMediaError::UdpSend)?;
                             if !ice_peer_logged && ice.verified_peer_addr() == Some(remote) {
@@ -1061,7 +1074,7 @@ impl<'a> WebRtcMediaEngine<'a> {
                     if let Some(peer) = ice.verified_peer_addr() {
                         let send_start = Instant::now();
                         socket
-                            .send_to(&outbound[..protected_length], peer)
+                            .send_slice(&outbound[..protected_length], peer)
                             .await
                             .map_err(|_| WebRtcMediaError::UdpSend)?;
                         max_audio_send_us = max_audio_send_us
@@ -1419,6 +1432,8 @@ mod tests {
         assert!(!super::should_process_dtls_datagram(false, false));
     }
 
+    // Chips with the large buffer keep these resources in PSRAM.
+    #[cfg(not(feature = "large-jitter-buffer"))]
     #[test]
     fn media_resources_stay_within_main_stack_reserve() {
         assert!(core::mem::size_of::<super::WebRtcMediaResources>() <= 36 * 1024);

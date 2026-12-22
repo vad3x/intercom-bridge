@@ -22,7 +22,7 @@ impl BoardWireless {
         enet_resources: platform::EnetResources,
     ) -> (
         rs_matter_embassy::enet::net::iface::Iface<'static>,
-        rs_matter_embassy::enet::net::Runner<'static>,
+        rs_matter_embassy::enet::EnetRunner<'static>,
     ) {
         let wifi = self.wifi.take().expect("C6 WIFI already consumed");
         let (controller, iface, runner) = platform::init_esp_network(

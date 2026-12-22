@@ -7,10 +7,11 @@ use embassy_sync::signal::Signal;
 use rs_matter::dm::clusters::decl::switch;
 use rs_matter::dm::devices::DEV_TYPE_AUDIO_DOORBELL;
 use rs_matter::dm::{
-    AsyncHandler, Cluster, Dataver, DeviceType, HandlerContext, InvokeContext, InvokeReply,
-    MatchContext, ReadContext, ReadReply, Reply, WriteContext,
+    AsyncHandler, Cluster, Dataver, DeviceType, DmError, DmErrorCode, HandlerContext,
+    ImStatusErrorCode, InvokeContext, InvokeReply, MatchContext, ReadContext, ReadReply, Reply,
+    WriteContext,
 };
-use rs_matter::error::{Error, ErrorCode};
+use rs_matter::error::Error;
 use rs_matter::with;
 
 use crate::config::AUDIO_DOORBELL_ENDPOINT_ID;
@@ -79,7 +80,7 @@ impl MatterCluster for IntercomDoorbellSwitch {
 }
 
 impl AsyncHandler for IntercomDoorbellSwitch {
-    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), DmError> {
         self.readiness.mark_ring_ready(ctx.attr().fab_idx);
         if let Some(writer) = reply.with_dataver(self.dataver.get())? {
             if ctx.attr().is_system() {
@@ -87,12 +88,13 @@ impl AsyncHandler for IntercomDoorbellSwitch {
             } else {
                 match ctx.attr().attr_id as u16 {
                     x if x == switch::AttributeId::NumberOfPositions as u16 => {
-                        Reply::set(writer, 2u8)
+                        Ok(Reply::set(writer, 2u8)?)
                     }
-                    x if x == switch::AttributeId::CurrentPosition as u16 => {
-                        Reply::set(writer, self.current_position.load(Ordering::Acquire))
-                    }
-                    _ => Err(ErrorCode::AttributeNotFound.into()),
+                    x if x == switch::AttributeId::CurrentPosition as u16 => Ok(Reply::set(
+                        writer,
+                        self.current_position.load(Ordering::Acquire),
+                    )?),
+                    _ => Err(DmErrorCode::Status(ImStatusErrorCode::UnsupportedAttribute).into()),
                 }
             }
         } else {
@@ -100,16 +102,16 @@ impl AsyncHandler for IntercomDoorbellSwitch {
         }
     }
 
-    async fn write(&self, _ctx: impl WriteContext) -> Result<(), Error> {
-        Err(ErrorCode::InvalidAction.into())
+    async fn write(&self, _ctx: impl WriteContext) -> Result<(), DmError> {
+        Err(DmErrorCode::Status(ImStatusErrorCode::InvalidAction).into())
     }
 
     async fn invoke(
         &self,
         _ctx: impl InvokeContext,
         _reply: impl InvokeReply,
-    ) -> Result<(), Error> {
-        Err(ErrorCode::InvalidCommand.into())
+    ) -> Result<(), DmError> {
+        Err(DmErrorCode::Status(ImStatusErrorCode::InvalidCommand).into())
     }
 
     fn bump_dataver(&self, ctx: impl MatchContext) {

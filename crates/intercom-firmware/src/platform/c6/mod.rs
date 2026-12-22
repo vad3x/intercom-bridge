@@ -2,10 +2,16 @@
 
 #[cfg(target_os = "none")]
 pub mod board;
+#[cfg(all(target_os = "none", feature = "devkit"))]
+mod embedded_sample;
+#[cfg(all(target_os = "none", not(feature = "devkit")))]
+mod i2s_worker;
+pub mod profile;
 #[cfg(target_os = "none")]
 pub mod wireless;
 
 pub struct C6Platform;
+pub use C6Platform as ChipPlatform;
 
 #[cfg(target_os = "none")]
 mod target_init {
@@ -37,6 +43,7 @@ mod target_init {
         pub I2S0: esp_hal::peripherals::I2S0<'static>,
         pub DMA_CH0: esp_hal::peripherals::DMA_CH0<'static>,
         pub RMT: esp_hal::peripherals::RMT<'static>,
+        pub RMT_CH0: esp_hal::peripherals::RMT_CH0<'static>,
         pub timg0_wdt: esp_hal::timer::timg::Wdt<esp_hal::peripherals::TIMG0<'static>>,
     }
 
@@ -66,7 +73,7 @@ mod target_init {
                 esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()),
             );
             let timg0 = esp_hal::timer::timg::TimerGroup::new(peripherals.TIMG0);
-            esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+            esp_rtos::start(timg0.timer0);
             Self::force_bus_relays_low();
             super::board::init_heap();
 
@@ -94,6 +101,7 @@ mod target_init {
                 I2S0,
                 DMA_CH0,
                 RMT,
+                RMT_CH0,
                 ..
             } = peripherals;
 
@@ -122,6 +130,7 @@ mod target_init {
                     I2S0,
                     DMA_CH0,
                     RMT,
+                    RMT_CH0,
                     timg0_wdt: timg0.wdt,
                 },
             };

@@ -7,7 +7,6 @@ use embassy_sync::signal::Signal;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use esp_alloc::heap_allocator;
 use esp_hal::ram;
-use esp_metadata_generated::memory_range;
 use intercom_adapter_audio::Aic3204AudioDriver;
 use intercom_adapter_gpio::{
     boot_button::{GpioBootButtonConfig, GpioBootButtonDriver},
@@ -36,13 +35,36 @@ use crate::platform::{
     self, ActiveIndicator, ActiveOtaDriver, BoardHardware, PlatformDriver, ReclaimedCell,
 };
 
-const RECLAIMED_RAM: usize =
-    memory_range!("DRAM2_UNINIT").end - memory_range!("DRAM2_UNINIT").start;
+const RECLAIMED_RAM: usize = esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 
 pub type BoardAudioCtrl = Aic3204AudioDriver<
     esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>,
     esp_hal::gpio::Output<'static>,
 >;
+
+pub use esp_wifi_sys_esp32c6::include as wifi_sys;
+
+pub type BoardFlash = intercom_adapter_gpio::flash::EspFlash;
+
+pub type BoardOtaDriver = edf_ota::FlashOtaDriver;
+
+pub fn create_board_ota_driver() -> BoardOtaDriver {
+    edf_ota::FlashOtaDriver::new(config::OTA_PUBLIC_KEY)
+}
+
+/// The DevKit has no codec, so it plays the embedded sample.
+pub const ENABLE_SYNTHETIC_AUDIO_STREAM: bool = cfg!(feature = "devkit");
+
+/// Audio input besides the I2S worker.
+pub async fn run_audio_input(rx_audio: &'static intercom_media::RxAudioChannel) {
+    #[cfg(feature = "devkit")]
+    super::embedded_sample::run_embedded_sample(rx_audio).await;
+    #[cfg(not(feature = "devkit"))]
+    {
+        let _ = rx_audio;
+        core::future::pending::<()>().await;
+    }
+}
 
 pub fn init_heap() {
     heap_allocator!(size: config::HEAP_SIZE - RECLAIMED_RAM);
@@ -187,13 +209,8 @@ pub async fn wire_board(
             )
             .expect("I2S0 init");
             audio_spawner.spawn(
-                platform::i2s_audio_worker(
-                    i2s_pipeline,
-                    rx_audio,
-                    tx_audio,
-                    intercom_adapter_audio::I2sCaptureSource::Codec,
-                )
-                .expect("Failed to create I2S audio worker task"),
+                super::i2s_worker::i2s_audio_worker(i2s_pipeline, rx_audio, tx_audio)
+                    .expect("Failed to create I2S audio worker task"),
             );
             I2S_PIPELINE_READY.signal(());
         });
@@ -231,9 +248,12 @@ pub async fn wire_board(
         intercom_adapter_gpio::led::GpioLedDriver::new(peripherals.GPIO19),
     );
     #[cfg(feature = "led-smartled")]
-    let indicator: &'static ActiveIndicator = &*INDICATOR.init(
-        crate::devkit_led::DevKitLedDriver::new(peripherals.RMT, peripherals.GPIO8),
-    );
+    let indicator: &'static ActiveIndicator =
+        &*INDICATOR.init(crate::devkit_led::DevKitLedDriver::new(
+            peripherals.RMT,
+            peripherals.RMT_CH0,
+            peripherals.GPIO8,
+        ));
 
     #[cfg(not(feature = "led-smartled"))]
     let boot_button = GpioBootButtonDriver::new(
@@ -244,7 +264,7 @@ pub async fn wire_board(
         GpioBootButtonConfig::new(peripherals.GPIO9).with_hold_feedback(indicator),
     );
 
-    let ota_driver: ActiveOtaDriver = platform::create_default_ota_driver();
+    let ota_driver: ActiveOtaDriver = platform::create_ota_driver();
 
     static TRNG_SOURCE: StaticCell<esp_hal::rng::TrngSource<'static>> = StaticCell::new();
     TRNG_SOURCE.init(esp_hal::rng::TrngSource::new(

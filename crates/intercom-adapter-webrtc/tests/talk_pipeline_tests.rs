@@ -263,3 +263,22 @@ fn talk_pipeline_srtp_to_bench_loopback_wav_roundtrip() {
         (50 * AUDIO_FRAME_SAMPLES * 2) as u32
     );
 }
+
+#[cfg(feature = "large-jitter-buffer")]
+#[test]
+fn talk_buffer_keeps_every_packet_of_a_burst_after_a_wifi_stall() {
+    // Arrange
+    const STALL_MS: u16 = 120;
+    const FRAME_MS: u16 = 20;
+    let mut buffer = WebRtcJitterBuffer::new(0);
+    let mut talk_jitter = TalkJitterState::new();
+    let burst = 1 + STALL_MS / FRAME_MS;
+
+    // Act
+    let accepted = (0..burst)
+        .filter(|seq| talk_jitter.push_rtp_payload(&mut buffer, *seq, &[0x40, 1, 2, 3]))
+        .count();
+
+    // Assert
+    assert_eq!(accepted, usize::from(burst));
+}

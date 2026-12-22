@@ -52,11 +52,7 @@ impl CpuLoadTracker {
 
 /// Number of active CPU cores on the compiled target.
 pub const fn active_core_count() -> usize {
-    if cfg!(any(feature = "esp32s3", feature = "esp32s31")) {
-        2
-    } else {
-        1
-    }
+    crate::platform::active_chip::profile::CORE_COUNT
 }
 
 /// Read the latest per-core CPU utilization snapshot.

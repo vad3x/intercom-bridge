@@ -4,9 +4,12 @@ use core::mem::MaybeUninit;
 use embassy_executor::Spawner;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use esp_alloc::heap_allocator;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
+use esp_hal::ram;
 use intercom_adapter_gpio::{
     boot_button::{GpioBootButtonConfig, GpioBootButtonDriver},
     bus::{GpioBusConfig, GpioBusDriver},
+    flash::EspFlash,
     ring::{GpioRingConfig, GpioRingDriver},
 };
 use intercom_adapter_matter::MatterStackStorage;
@@ -22,90 +25,113 @@ use intercom_core::{
     service::BusSafetyInterlock,
 };
 use log::{info, warn};
+use portable_atomic::{AtomicBool, Ordering};
 use static_cell::StaticCell;
 
 pub use super::wireless::BoardWireless;
-use super::{allocate_webrtc_jitter_buffer, S31Peripherals, S31Platform};
-use crate::config;
-use crate::platform::{
-    self, ActiveIndicator, ActiveOtaDriver, BoardHardware, PlatformDriver, ReclaimedCell,
+use super::{
+    alloc_psram_bytes, alloc_psram_uninit, allocate_webrtc_jitter_buffer, pins, S31Peripherals,
+    S31Platform,
 };
+use crate::config;
+use crate::platform::{self, ActiveIndicator, ActiveOtaDriver, BoardHardware, PlatformDriver};
 
 pub type BoardAudioCtrl = NoopAudioControlDriver;
+
+pub use esp_wifi_sys_esp32s31::include as wifi_sys;
+
+pub type BoardFlash = super::parked_flash::ParkedFlash;
+
+pub type BoardOtaDriver = edf_ota::FlashOtaDriver;
+
+pub fn create_board_ota_driver() -> BoardOtaDriver {
+    edf_ota::FlashOtaDriver::new(config::OTA_PUBLIC_KEY)
+}
+
+pub const ENABLE_SYNTHETIC_AUDIO_STREAM: bool = false;
+
+/// The synthetic audio worker supplies all input.
+pub async fn run_audio_input(_rx_audio: &'static intercom_media::RxAudioChannel) {
+    core::future::pending::<()>().await;
+}
+
+static GPIO_CLOCKED: AtomicBool = AtomicBool::new(false);
 
 static OPUS_CHANNEL: intercom_media::OpusChannel = intercom_media::OpusChannel::new();
 
 pub fn init_heap() {
-    heap_allocator!(size: config::HEAP_SIZE);
+    heap_allocator!(size: config::HEAP_SIZE - RECLAIMED_MEMORY_SIZE);
+    heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+}
+
+/// Record that `esp_hal::init` has run, so the GPIO registers can be accessed.
+pub fn mark_gpio_clocked() {
+    GPIO_CLOCKED.store(true, Ordering::Release);
 }
 
 #[inline(always)]
 pub fn force_bus_relays_low() {
-    // SAFETY: ESP32-S31 GPIO.out_w1tc is the aligned write-one-to-clear register
-    // at this address. The mask matches the S31 board profile's relay pins.
+    if !GPIO_CLOCKED.load(Ordering::Acquire) {
+        return;
+    }
+    let gpio = esp_hal::peripherals::GPIO::regs();
+    // SAFETY: these registers are write-one-to-clear, so only the relay outputs change.
     unsafe {
-        const GPIO_OUT_W1TC_REG: *mut u32 = 0x2058_300C as *mut u32;
-        const BUS_RELAYS_GPIO_MASK: u32 = (1 << 7) | (1 << 10) | (1 << 18);
-        core::ptr::write_volatile(GPIO_OUT_W1TC_REG, BUS_RELAYS_GPIO_MASK);
+        gpio.out_w1tc()
+            .write(|w| w.bits((1 << pins::BUS_LISTEN) | (1 << pins::BUS_TALK)));
+        gpio.out1_w1tc()
+            .write(|w| w.bits(1 << (pins::BUS_DOOR - 32)));
     }
 }
 
 pub fn fill_secure_random(out: &mut [u8]) -> Result<(), SignalingError> {
-    esp_hal::rng::Rng::new().read(out);
+    let trng = esp_hal::rng::Trng::try_new().map_err(|_| SignalingError::NotReady)?;
+    trng.read(out);
     Ok(())
 }
 
 pub fn allocate_dtls_srtp_resources() -> &'static mut DtlsSrtpResources {
-    #[esp_hal::ram(reclaimed)]
-    static WEBRTC_DTLS_RESOURCES: ReclaimedCell<DtlsSrtpResources> = ReclaimedCell::new();
-    WEBRTC_DTLS_RESOURCES.init(DtlsSrtpResources::new())
+    alloc_psram_uninit().write(const { DtlsSrtpResources::new() })
 }
 
 pub fn allocate_webrtc_media_resources() -> &'static mut WebRtcMediaResources {
-    static WEBRTC_RESOURCES: StaticCell<WebRtcMediaResources> = StaticCell::new();
-    WEBRTC_RESOURCES.init(WebRtcMediaResources::new())
+    WebRtcMediaResources::init_in(alloc_psram_uninit())
 }
 
 pub fn allocate_matter_stack_storage(
 ) -> &'static mut MaybeUninit<MatterStackStorage<{ S31Platform::MATTER_BUMP_SIZE }>> {
-    static MATTER_STACK_STORAGE: StaticCell<MatterStackStorage<{ S31Platform::MATTER_BUMP_SIZE }>> =
-        StaticCell::new();
-    MATTER_STACK_STORAGE.uninit()
+    alloc_psram_uninit()
 }
 
 #[inline(never)]
 pub fn allocate_enet_resources() -> platform::EnetResources {
     use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
 
-    static NET_POOL: static_cell::ConstStaticCell<platform::EnetPacketPool> =
-        static_cell::ConstStaticCell::new(platform::EnetPacketPool::new());
     static ENET_POOL: StaticCell<rs_matter_embassy::enet::EnetPool<platform::EnetPacketPool>> =
         StaticCell::new();
     static ENET_STORAGE: StaticCell<rs_matter_embassy::enet::EnetStackStorage> = StaticCell::new();
     static LEGACY_DRIVER: StaticCell<
         rs_matter_embassy::enet::EnetLegacyDriver<platform::EspWifiDriver>,
     > = StaticCell::new();
-    static TCP_BUFFERS: StaticCell<rs_matter_embassy::enet::EnetMatterTcpBuffers> =
-        StaticCell::new();
-    static MATTER_TCP_BUFFERS: StaticCell<rs_matter_embassy::enet::EnetMatterTcpTransportBuffers> =
-        StaticCell::new();
     static TCP_CONFIG: rs_matter::transport::network::tcp::TcpConfig =
         rs_matter::transport::network::tcp::TcpConfig::new();
 
     platform::EnetResources {
-        pool: ENET_POOL.init(rs_matter_embassy::enet::EnetPool::new(NET_POOL.take())),
+        pool: ENET_POOL.init(rs_matter_embassy::enet::EnetPool::new(
+            alloc_psram_uninit().write(const { platform::EnetPacketPool::new() }),
+        )),
         storage: ENET_STORAGE.init(rs_matter_embassy::enet::EnetStackStorage::new()),
         legacy_driver: LEGACY_DRIVER.init(rs_matter_embassy::enet::EnetLegacyDriver::new(
             edf_matter::ipv6_compat::wrap_ipv6_compat(esp_radio::wifi::Interface::station()),
         )),
         buffers: platform::EnetMatterBuffers {
-            tcp_buffers: TCP_BUFFERS
-                .uninit()
+            tcp_buffers: alloc_psram_uninit()
                 .init_with(rs_matter_embassy::enet::EnetMatterTcpBuffers::init()),
-            matter_tcp_buffers: MATTER_TCP_BUFFERS
-                .uninit()
+            matter_tcp_buffers: alloc_psram_uninit()
                 .init_with(rs_matter_embassy::enet::EnetMatterTcpTransportBuffers::init()),
             tcp_config: &TCP_CONFIG,
+            btp_gatt: alloc_psram_uninit()
+                .init_with(rs_matter_embassy::ble::BtpGattContext::init()),
         },
     }
 }
@@ -142,10 +168,12 @@ async fn s31_synthetic_audio_worker(
     opus_channel: &'static intercom_media::OpusChannel,
     mut call_state: intercom_core::events::CallStateReceiver<'static>,
     mut system_state: intercom_core::events::SystemStateReceiver<'static>,
+    mut test_clip: Option<intercom_media::Pcm16LeLoopingSource<'static>>,
 ) {
-    static PIPELINE: StaticCell<platform::synthetic_audio::S31SyntheticAudioPipeline> =
-        StaticCell::new();
-    let pipeline = PIPELINE.init(platform::synthetic_audio::S31SyntheticAudioPipeline::new());
+    let pipeline = alloc_psram_uninit()
+        .write(const { super::synthetic_audio::S31SyntheticAudioPipeline::new() });
+    #[cfg(feature = "bench-talk-loopback")]
+    platform::bench_loopback::init();
     let rx_sender = rx_audio.sender();
     let tx_receiver = tx_audio.receiver();
     let mut schedule =
@@ -168,7 +196,14 @@ async fn s31_synthetic_audio_worker(
         simulated_overruns = simulated_overruns.saturating_add(batch.overruns);
 
         for _ in 0..batch.frames {
-            let (source, packet, decoded) = match pipeline.next_frame() {
+            #[cfg(feature = "bench-talk-loopback")]
+            let playback = platform::bench_loopback::next_playback_frame(
+                embassy_time::Instant::now().as_millis(),
+            );
+            #[cfg(not(feature = "bench-talk-loopback"))]
+            let playback: Option<intercom_media::PcmFrame> = None;
+            let playback = playback.or_else(|| test_clip.as_mut().map(|clip| clip.next_frame()));
+            let (source, packet, decoded) = match pipeline.next_frame(playback) {
                 Ok(frame) => frame,
                 Err(error) => {
                     warn!("S31 synthetic Opus pipeline failed: {:?}", error);
@@ -183,16 +218,23 @@ async fn s31_synthetic_audio_worker(
             let decoded_levels = intercom_media::compute_frame_levels_dbfs(&decoded);
             let pcm_dropped = rx_sender.try_send(source).is_err();
             let opus_dropped = opus_channel.try_send(packet).is_err();
-            let _ = tx_receiver.try_receive();
+            let talk_frame = tx_receiver.try_receive();
+            #[cfg(feature = "bench-talk-loopback")]
+            if let Ok(frame) = &talk_frame {
+                intercom_media::tap_bench_tx_frame(frame);
+            }
+            #[cfg(not(feature = "bench-talk-loopback"))]
+            drop(talk_frame);
 
             if let Some(queue_drops) = drop_window.record(pcm_dropped || opus_dropped) {
                 info!(
-                    "S31 synthetic audio frames={} simulated_overruns={} queue_drops={} last_decoded_rms_dbfs={}",
+                    "S31 synthetic audio frames={} simulated_overruns={} queue_drops={} last_decoded_rms_dbfs={} internal_heap_free={}",
                     intercom_media::AUDIO_FRAME_DROP_WINDOW_FRAMES,
                     simulated_overruns,
                     queue_drops,
                     decoded_levels.rms_dbfs,
-                );
+                esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into()),
+            );
                 simulated_overruns = 0;
             }
         }
@@ -213,8 +255,22 @@ pub async fn wire_board(
     let ring = GpioRingDriver::new(GpioRingConfig::new(peripherals.GPIO2));
     static BUS: StaticCell<BusSafetyInterlock<GpioBusDriver>> = StaticCell::new();
     let bus = &*BUS.init(BusSafetyInterlock::new(GpioBusDriver::new(
-        GpioBusConfig::new(peripherals.GPIO7, peripherals.GPIO10, peripherals.GPIO18),
+        GpioBusConfig::new(peripherals.GPIO7, peripherals.GPIO10, peripherals.GPIO48),
     )));
+
+    // Read before the second core starts, so nothing else uses the flash.
+    let mut clip_flash = EspFlash::new(super::test_clip::TEST_CLIP_RANGE);
+    let test_clip = super::test_clip::load(&mut clip_flash, alloc_psram_bytes)
+        .await
+        .and_then(|pcm| intercom_media::Pcm16LeLoopingSource::new(pcm, 0));
+    info!(
+        "S31 test audio: {}",
+        if test_clip.is_some() {
+            "clip from flash"
+        } else {
+            "tone"
+        }
+    );
 
     let core1_call_state_receiver = call_state.receiver().unwrap();
     let core1_system_state_receiver = system_state.receiver().unwrap();
@@ -226,6 +282,7 @@ pub async fn wire_board(
                 &OPUS_CHANNEL,
                 core1_call_state_receiver,
                 core1_system_state_receiver,
+                test_clip,
             )
             .expect("Failed to create S31 synthetic audio worker task"),
         );
@@ -236,27 +293,37 @@ pub async fn wire_board(
     static INDICATOR: StaticCell<ActiveIndicator> = StaticCell::new();
     #[cfg(not(feature = "led-smartled"))]
     let indicator: &'static ActiveIndicator = &*INDICATOR.init(
-        intercom_adapter_gpio::led::GpioLedDriver::new(peripherals.GPIO19),
+        intercom_adapter_gpio::led::GpioLedDriver::new(peripherals.GPIO60),
     );
     #[cfg(feature = "led-smartled")]
-    let indicator: &'static ActiveIndicator = &*INDICATOR.init(
-        crate::devkit_led::DevKitLedDriver::new(peripherals.RMT, peripherals.GPIO8),
-    );
+    let indicator: &'static ActiveIndicator =
+        &*INDICATOR.init(crate::devkit_led::DevKitLedDriver::new(
+            peripherals.RMT,
+            peripherals.RMT_CH0,
+            peripherals.GPIO60,
+        ));
 
     #[cfg(not(feature = "led-smartled"))]
     let boot_button = GpioBootButtonDriver::new(
-        GpioBootButtonConfig::new(peripherals.GPIO9).with_indicator(indicator),
+        GpioBootButtonConfig::new(peripherals.GPIO61).with_indicator(indicator),
     );
     #[cfg(feature = "led-smartled")]
     let boot_button = GpioBootButtonDriver::new(
-        GpioBootButtonConfig::new(peripherals.GPIO9).with_hold_feedback(indicator),
+        GpioBootButtonConfig::new(peripherals.GPIO61).with_hold_feedback(indicator),
     );
 
-    let ota_driver: ActiveOtaDriver = platform::create_default_ota_driver();
+    let ota_driver: ActiveOtaDriver = platform::create_ota_driver();
+
+    static TRNG_SOURCE: StaticCell<esp_hal::rng::TrngSource<'static>> = StaticCell::new();
+    TRNG_SOURCE.init(esp_hal::rng::TrngSource::new(
+        peripherals.RNG,
+        peripherals.ADC1,
+    ));
 
     BoardHardware {
         wireless: BoardWireless {
             wifi: Some(peripherals.WIFI),
+            bt: peripherals.BT,
             wifi_controller: None,
             enet_iface: None,
             enet_buffers: None,

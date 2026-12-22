@@ -1,7 +1,7 @@
 # Architecture: Matter-over-TCP, WebRTC Audio, and Next-Gen Target Migration
 
 **Status:** Implemented & Verified in `feat/matter-over-tcp`  
-**Targets Evaluated:** ESP32-C6 (Current) → ESP32-C61 / ESP32-S3 (Next-Gen)  
+**Targets Evaluated:** ESP32-C6 (Current) → ESP32-S31 / ESP32-C61 (Next-Gen)  
 **Last Updated:** November 2026
 
 ---

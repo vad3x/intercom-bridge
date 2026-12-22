@@ -23,27 +23,26 @@ impl<T> ReclaimedCell<T> {
     }
 }
 
-#[cfg(feature = "esp32s3")]
-pub mod entropy;
+#[cfg(all(target_os = "none", feature = "bench-talk-loopback"))]
+pub mod bench_loopback;
+#[cfg(target_os = "none")]
+pub mod network;
 pub mod target_selection;
 
+// Host builds compile every chip folder, so the tests of each one can run.
 #[cfg(any(not(target_os = "none"), feature = "esp32c6"))]
 pub mod c6;
 #[cfg(not(target_os = "none"))]
 pub mod mock;
-#[cfg(any(not(target_os = "none"), feature = "esp32s3"))]
-pub mod s3;
 #[cfg(any(not(target_os = "none"), feature = "esp32s31"))]
 pub mod s31;
-#[cfg(feature = "esp32s31")]
-pub mod synthetic_audio;
 
-#[cfg(all(
-    feature = "esp32s3",
-    feature = "flash-4mb",
-    not(feature = "ota-disabled")
-))]
-compile_error!("the S3 4 MiB factory-only profile requires `ota-disabled`");
+// The only place that selects a chip. `build.rs` rejects firmware builds without exactly one.
+// Everything specific to a chip lives in its folder and is reached through `active_chip`.
+#[cfg(feature = "esp32c6")]
+pub use c6 as active_chip;
+#[cfg(feature = "esp32s31")]
+pub use s31 as active_chip;
 
 /// Peripheral ownership transferred from platform startup to the application.
 pub struct PlatformDrivers<P> {
@@ -87,20 +86,13 @@ pub trait PlatformDriver: Sized {
 
 #[cfg(target_os = "none")]
 pub(crate) mod target {
-    #[cfg(all(feature = "esp32c6", not(feature = "esp32s31")))]
-    pub use super::c6::board as active_board;
-    #[cfg(all(
-        feature = "esp32s3",
-        not(any(feature = "esp32c6", feature = "esp32s31"))
-    ))]
-    pub use super::s3::board as active_board;
-    #[cfg(all(feature = "esp32s31", not(feature = "esp32c6")))]
-    pub use super::s31::board as active_board;
+    use super::active_chip::board as active_board;
 
+    pub use super::network::*;
     pub use active_board::{
         allocate_dtls_srtp_resources, allocate_enet_resources, allocate_matter_stack_storage,
-        allocate_webrtc_media_resources, create_webrtc_engine, log_pre_matter_heap, wire_board,
-        BoardAudioCtrl, BoardWireless,
+        allocate_webrtc_media_resources, create_webrtc_engine, log_pre_matter_heap,
+        run_audio_input, wire_board, BoardAudioCtrl, BoardWireless, ENABLE_SYNTHETIC_AUDIO_STREAM,
     };
 
     #[cfg(not(feature = "led-smartled"))]
@@ -108,17 +100,12 @@ pub(crate) mod target {
     #[cfg(feature = "led-smartled")]
     pub type ActiveIndicator = crate::devkit_led::DevKitLedDriver;
 
-    #[cfg(all(not(feature = "ota-disabled"), not(feature = "esp32s3")))]
-    pub type ActiveOtaDriver = edf_ota::FlashOtaDriver;
-    #[cfg(all(not(feature = "ota-disabled"), feature = "esp32s3"))]
-    pub type ActiveOtaDriver = edf_ota::PsramOtaDriver;
+    #[cfg(not(feature = "ota-disabled"))]
+    pub type ActiveOtaDriver = active_board::BoardOtaDriver;
     #[cfg(feature = "ota-disabled")]
     pub type ActiveOtaDriver = crate::disabled_ota::DisabledOtaDriver;
 
-    #[cfg(feature = "esp32s3")]
-    pub type ActiveFlash = super::s3::S3Flash;
-    #[cfg(not(feature = "esp32s3"))]
-    pub type ActiveFlash = intercom_adapter_gpio::flash::EspFlash;
+    pub type ActiveFlash = active_board::BoardFlash;
 
     pub struct BoardHardware {
         pub wireless: BoardWireless,
@@ -144,40 +131,10 @@ pub(crate) mod target {
         }
     }
 
-    pub const ENABLE_SYNTHETIC_AUDIO_STREAM: bool =
-        cfg!(any(feature = "devkit", feature = "esp32s3"));
-
-    #[cfg(not(feature = "esp32s3"))]
-    pub fn create_default_ota_driver() -> ActiveOtaDriver {
+    pub fn create_ota_driver() -> ActiveOtaDriver {
         #[cfg(not(feature = "ota-disabled"))]
         {
-            edf_ota::FlashOtaDriver::new(crate::config::OTA_PUBLIC_KEY)
-        }
-        #[cfg(feature = "ota-disabled")]
-        {
-            crate::disabled_ota::DisabledOtaDriver
-        }
-    }
-
-    #[cfg(feature = "esp32s3")]
-    pub fn create_s3_ota_driver() -> ActiveOtaDriver {
-        #[cfg(not(feature = "ota-disabled"))]
-        {
-            edf_ota::PsramOtaDriver::new(
-                crate::config::OTA_PUBLIC_KEY,
-                edf_ota::OtaImageProfile {
-                    chip_id: edf_ota::ESP32_S3_CHIP_ID,
-                    slot_size: crate::config::S3_ACTIVE_LAYOUT.app_partitions[0]
-                        .expect("S3 OTA profile must define app slot 0")
-                        .size as usize,
-                    ota_0_offset: crate::config::S3_ACTIVE_LAYOUT.app_partitions[0]
-                        .expect("S3 OTA profile must define app slot 0")
-                        .offset,
-                    ota_1_offset: crate::config::S3_ACTIVE_LAYOUT.app_partitions[1]
-                        .expect("S3 OTA profile must define app slot 1")
-                        .offset,
-                },
-            )
+            active_board::create_board_ota_driver()
         }
         #[cfg(feature = "ota-disabled")]
         {
@@ -201,325 +158,6 @@ pub(crate) mod target {
             );
         }
     }
-
-    pub fn record_and_log_media_free_heap_bytes() -> u32 {
-        let low_water = crate::hardware_info::FirmwareHardwareInfo::record_media_resource_sample();
-        #[cfg(feature = "esp32s3")]
-        {
-            static SAMPLE_COUNT: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
-            let sample = SAMPLE_COUNT.fetch_add(1, portable_atomic::Ordering::Relaxed);
-            if sample % 50 == 0 {
-                log::info!(
-                    "WebRTC media resource low water min_internal_free_bytes={} min_audio_stack_free_bytes={} latest_psram_free_bytes={}",
-                    low_water.min_internal_free_bytes,
-                    low_water.min_audio_stack_free_bytes,
-                    low_water.latest_psram_free_bytes,
-                );
-            }
-        }
-        low_water.min_internal_free_bytes.min(u32::MAX as usize) as u32
-    }
-
-    #[cfg(any(all(feature = "esp32c6", not(feature = "devkit")), feature = "esp32s3"))]
-    #[embassy_executor::task]
-    pub async fn i2s_audio_worker(
-        pipeline: intercom_adapter_audio::I2sAudioPipeline,
-        rx_audio: &'static intercom_media::RxAudioChannel,
-        tx_audio: &'static intercom_media::TxAudioChannel,
-        capture_source: intercom_adapter_audio::I2sCaptureSource,
-    ) {
-        if let Err(error) = pipeline
-            .run_with_capture_source(rx_audio.sender(), tx_audio.receiver(), capture_source)
-            .await
-        {
-            log::warn!("I2S DMA stream failed: {:?}", error);
-            <super::ActivePlatform as super::PlatformDriver>::software_reset();
-        }
-    }
-
-    /// Pre-allocated `embassy-net` and Matter transport buffers owned by the application.
-    pub struct EnetMatterBuffers {
-        pub tcp_buffers: &'static rs_matter_embassy::enet::EnetMatterTcpBuffers,
-        pub matter_tcp_buffers: &'static rs_matter_embassy::enet::EnetMatterTcpTransportBuffers,
-        pub tcp_config: &'static rs_matter::transport::network::tcp::TcpConfig,
-        #[cfg(any(feature = "esp32c6", feature = "esp32s3"))]
-        pub btp_gatt: &'static rs_matter_embassy::ble::BtpGattContext,
-    }
-
-    #[cfg(feature = "esp32s3")]
-    pub const PACKET_POOL_COUNT: usize = 32;
-    #[cfg(not(feature = "esp32s3"))]
-    pub const PACKET_POOL_COUNT: usize = 16;
-
-    pub type EnetPacketPool = rs_matter_embassy::enet::net::StaticPool<1514, PACKET_POOL_COUNT>;
-
-    pub struct EnetResources {
-        pub pool: &'static mut rs_matter_embassy::enet::EnetPool<EnetPacketPool>,
-        pub storage: &'static mut rs_matter_embassy::enet::EnetStackStorage,
-        pub legacy_driver: &'static mut rs_matter_embassy::enet::EnetLegacyDriver<EspWifiDriver>,
-        pub buffers: EnetMatterBuffers,
-    }
-
-    pub type EspWifiDriver = edf_matter::ipv6_compat::Ipv6CompatDriver<esp_radio::wifi::Interface>;
-
-    /// Initialize the `esp-radio` Wi-Fi controller and `xarxa`-backed `embassy-net` stack once for the application.
-    pub fn init_esp_network(
-        wifi: esp_hal::peripherals::WIFI<'static>,
-        hostname: &str,
-        seed: u64,
-        pool: &'static mut rs_matter_embassy::enet::EnetPool<EnetPacketPool>,
-        storage: &'static mut rs_matter_embassy::enet::EnetStackStorage,
-        legacy_driver: &'static mut rs_matter_embassy::enet::EnetLegacyDriver<EspWifiDriver>,
-    ) -> (
-        esp_radio::wifi::WifiController<'static>,
-        rs_matter_embassy::enet::net::iface::Iface<'static>,
-        rs_matter_embassy::enet::net::Runner<'static>,
-    ) {
-        let mut controller = esp_radio::wifi::WifiController::new(
-            wifi,
-            esp_radio::wifi::ControllerConfig::default()
-                .with_tx_queue_size(crate::config::WIFI_TX_QUEUE_SIZE)
-                .with_sta_disconnected_pm(false),
-        )
-        .expect("Failed to create Wi-Fi controller");
-        controller
-            .set_power_saving(esp_radio::wifi::PowerSaveMode::None)
-            .expect("Failed to disable Wi-Fi power saving");
-        controller
-            .set_max_tx_power(80)
-            .expect("Failed to set Wi-Fi transmit power");
-
-        let (iface, runner) =
-            rs_matter_embassy::enet::create_enet_stack(legacy_driver, pool, storage, seed)
-                .expect("Failed to create embassy-net stack");
-        if let Some(valid_hostname) = super::sanitize_dhcp_hostname(hostname) {
-            let _ = iface.stack().set_hostname(valid_hostname);
-        }
-
-        (controller, iface, runner)
-    }
-
-    #[cfg(any(feature = "esp32c6", feature = "esp32s3"))]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn run_esp_preexisting_stack<
-        'a,
-        const BUMP_SIZE: usize,
-        C,
-        H,
-        S,
-        const KB: usize,
-        M,
-    >(
-        wifi_controller: esp_radio::wifi::WifiController<'static>,
-        bt: esp_hal::peripherals::BT<'static>,
-        enet_iface: rs_matter_embassy::enet::net::iface::Iface<'static>,
-        enet_buffers: EnetMatterBuffers,
-        stack: &'a intercom_adapter_matter::MatterStackStorage<BUMP_SIZE>,
-        weak_rand: C::WeakRand<'a>,
-        is_commissioned: bool,
-        crypto: &'a C,
-        handler: (rs_matter::dm::Node<'a>, H),
-        kv: rs_matter::dm::persist::SharedKvBlobStore<'a, S, KB>,
-        monitor: M,
-    ) where
-        C: rs_matter::crypto::Crypto,
-        H: rs_matter::dm::AsyncHandler,
-        S: rs_matter::persist::KvBlobStore,
-        M: rs_matter_embassy::stack::UserTask,
-    {
-        let net_stack =
-            edf_matter::TimedNetStack::new(rs_matter_embassy::enet::EnetStack::new_with_tcp(
-                enet_iface,
-                enet_buffers.tcp_buffers,
-                enet_buffers.matter_tcp_buffers,
-                enet_buffers.tcp_config,
-            ));
-        let netif = rs_matter_embassy::enet::EnetNetif::new(
-            enet_iface,
-            rs_matter_embassy::matter::dm::clusters::gen_diag::InterfaceTypeEnum::WiFi,
-        );
-        let net_ctl = rs_matter_embassy::wifi::esp::EspWifiController::new(wifi_controller);
-        #[cfg(feature = "esp32c6")]
-        let net_ctl = net_ctl.with_wifi_config(
-            rs_matter_embassy::wireless::esp::WifiConfig::new()
-                .with_scan_method(rs_matter_embassy::wireless::esp::ScanMethod::AllChannels)
-                .with_failure_retry_cnt(3),
-        );
-        let net_ctl = intercom_adapter_matter::TimedNetCtl::new(net_ctl);
-        let mdns = rs_matter_embassy::matter::transport::network::mdns::builtin::BuiltinMdns::new();
-        let gatt = rs_matter_embassy::wireless::esp::EspGattPeripheral::new(
-            bt,
-            Some(weak_rand),
-            enet_buffers.btp_gatt,
-        );
-        let wireless = rs_matter_embassy::stack::wireless::PreexistingWireless::new(
-            net_stack, netif, net_ctl, mdns, gatt,
-        );
-
-        match intercom_adapter_matter::commissioning::select_wireless_boot_mode(is_commissioned) {
-            intercom_adapter_matter::commissioning::WirelessBootMode::OperationalWifiOnly => {
-                log::info!("Commissioned fabric present -> starting Wi-Fi-only operational stack");
-                stack
-                    .run_wifi_oper(wireless, crypto, handler, kv, monitor)
-                    .await
-                    .expect("Matter operational Wi-Fi stack fatal error");
-            }
-            intercom_adapter_matter::commissioning::WirelessBootMode::BleWifiCoex => {
-                log::info!("Uncommissioned -> starting concurrent BLE + Wi-Fi commissioning");
-                stack
-                    .run_wifi(wireless, crypto, handler, kv, monitor)
-                    .await
-                    .expect("Matter coex stack fatal error");
-            }
-        }
-    }
-
-    #[cfg(all(
-        feature = "bench-talk-loopback",
-        any(feature = "devkit", feature = "esp32s3")
-    ))]
-    mod bench_loopback {
-        use core::cell::RefCell;
-
-        use embassy_sync::blocking_mutex::{raw::CriticalSectionRawMutex, Mutex};
-
-        const MAX_LOOPBACK_FRAMES: usize = 500; // 10 seconds @ 20 ms/frame
-
-        struct Storage {
-            state: intercom_media::BenchLoopbackState,
-            frames: alloc::vec::Vec<intercom_media::PcmFrame>,
-            was_recording: bool,
-        }
-
-        static STORAGE: Mutex<CriticalSectionRawMutex, RefCell<Option<Storage>>> =
-            Mutex::new(RefCell::new(None));
-
-        pub fn init() {
-            let frames = alloc::vec![intercom_media::PcmFrame::SILENCE; MAX_LOOPBACK_FRAMES];
-            STORAGE.lock(|cell| {
-                *cell.borrow_mut() = Some(Storage {
-                    state: intercom_media::BenchLoopbackState::new(),
-                    frames,
-                    was_recording: false,
-                });
-            });
-            intercom_media::set_bench_tx_tap(Some(on_tx_frame));
-            intercom_media::set_bench_loopback_reader(Some(read_frame));
-            log::info!(
-                "Bench talk loopback enabled: {} frames ({} s max)",
-                MAX_LOOPBACK_FRAMES,
-                MAX_LOOPBACK_FRAMES / 50
-            );
-        }
-
-        fn read_frame(index: usize) -> (usize, Option<intercom_media::PcmFrame>) {
-            STORAGE.lock(|cell| {
-                let guard = cell.borrow();
-                let Some(storage) = guard.as_ref() else {
-                    return (0, None);
-                };
-                let len = storage.state.recorded_frames().min(storage.frames.len());
-                let frame = (index < len).then(|| storage.frames[index]);
-                (len, frame)
-            })
-        }
-
-        fn on_tx_frame(frame: &intercom_media::PcmFrame) {
-            let now_ms = embassy_time::Instant::now().as_millis();
-            STORAGE.lock(|cell| {
-                let mut guard = cell.borrow_mut();
-                let Some(storage) = guard.as_mut() else {
-                    return;
-                };
-                storage
-                    .state
-                    .push_tx_frame(&mut storage.frames, frame, now_ms);
-                storage.was_recording = true;
-            });
-        }
-
-        pub fn next_playback_frame(now_ms: u64) -> Option<intercom_media::PcmFrame> {
-            STORAGE.lock(|cell| {
-                let mut guard = cell.borrow_mut();
-                let storage = guard.as_mut()?;
-                let Storage {
-                    state,
-                    frames,
-                    was_recording,
-                } = storage;
-                let frame = state.poll_playback_frame(frames, now_ms);
-                if !state.is_recording() && *was_recording {
-                    *was_recording = false;
-                    log::info!(
-                        "Bench talk loopback: looping {} recorded frames ({} ms)",
-                        state.recorded_frames(),
-                        state.recorded_frames() * 20
-                    );
-                }
-                frame
-            })
-        }
-    }
-
-    pub async fn run_bench_audio_input(rx_audio: &'static intercom_media::RxAudioChannel) {
-        #[cfg(any(feature = "devkit", feature = "esp32s3"))]
-        {
-            #[cfg(feature = "bench-talk-loopback")]
-            bench_loopback::init();
-
-            let mut speech = intercom_media::Pcm16LeLoopingSource::new(
-                include_bytes!("../../assets/devkit_test_music.pcm"),
-                0,
-            )
-            .expect("embedded DevKit speech sample must contain complete PCM samples");
-            let mut schedule =
-                intercom_media::AudioCaptureSchedule::new(embassy_time::Instant::now().as_millis());
-            let mut drop_window = intercom_media::AudioFrameDropWindow::new();
-            let mut simulated_dma_overruns = 0u64;
-            let levels = intercom_media::compute_frame_levels_dbfs(&speech.next_frame());
-            intercom_core::domain::diagnostics::update_rx_levels_dbfs(
-                levels.rms_dbfs,
-                levels.peak_dbfs,
-            );
-            log::info!("Test audio input: embedded 16 kHz mono speech sample, continuous loop");
-            loop {
-                let now_ms = embassy_time::Instant::now().as_millis();
-                embassy_time::Timer::after_millis(schedule.delay_until_next_ms(now_ms)).await;
-                let batch = schedule.take_due_frames(embassy_time::Instant::now().as_millis());
-                simulated_dma_overruns = simulated_dma_overruns.saturating_add(batch.overruns);
-
-                for _ in 0..batch.frames {
-                    #[cfg(feature = "bench-talk-loopback")]
-                    let frame = bench_loopback::next_playback_frame(
-                        embassy_time::Instant::now().as_millis(),
-                    )
-                    .unwrap_or_else(|| speech.next_frame());
-                    #[cfg(not(feature = "bench-talk-loopback"))]
-                    let frame = speech.next_frame();
-
-                    let levels = intercom_media::compute_frame_levels_dbfs(&frame);
-                    intercom_core::domain::diagnostics::update_rx_levels_dbfs(
-                        levels.rms_dbfs,
-                        levels.peak_dbfs,
-                    );
-                    let queue_dropped = rx_audio.try_send(frame).is_err();
-                    if let Some(queue_drops) = drop_window.record(queue_dropped) {
-                        log::debug!(
-                            "Test audio frames=50 simulated_overruns={} queue_drops={}",
-                            simulated_dma_overruns,
-                            queue_drops,
-                        );
-                        simulated_dma_overruns = 0;
-                    }
-                }
-            }
-        }
-        #[cfg(not(any(feature = "devkit", feature = "esp32s3")))]
-        {
-            let _ = rx_audio;
-            core::future::pending::<()>().await;
-        }
-    }
 }
 
 #[cfg(target_os = "none")]
@@ -528,54 +166,14 @@ pub use target::*;
 #[cfg(not(target_os = "none"))]
 pub type ActivePlatform = mock::MockPlatform;
 
-#[cfg(all(target_os = "none", feature = "esp32c6", not(feature = "esp32s31")))]
-pub type ActivePlatform = c6::C6Platform;
-
-#[cfg(all(target_os = "none", feature = "esp32s31", not(feature = "esp32c6")))]
-pub type ActivePlatform = s31::S31Platform;
-
-#[cfg(all(
-    target_os = "none",
-    feature = "esp32s3",
-    not(any(feature = "esp32c6", feature = "esp32s31"))
-))]
-pub type ActivePlatform = s3::S3Platform;
-
-#[cfg(all(target_os = "none", feature = "esp32c6", feature = "esp32s31"))]
-compile_error!("chip features `esp32c6`, `esp32s31`, and `esp32s3` are mutually exclusive");
-
-#[cfg(all(
-    target_os = "none",
-    not(any(feature = "esp32c6", feature = "esp32s31", feature = "esp32s3"))
-))]
-compile_error!("enable exactly one platform feature: `esp32c6`, `esp32s31`, or `esp32s3`");
-
-#[cfg(all(target_os = "none", feature = "esp32c6", feature = "esp32s3"))]
-compile_error!("chip features `esp32c6`, `esp32s31`, and `esp32s3` are mutually exclusive");
-
-#[cfg(all(target_os = "none", feature = "esp32s31", feature = "esp32s3"))]
-compile_error!("chip features `esp32c6`, `esp32s31`, and `esp32s3` are mutually exclusive");
-
-/// Minimum untouched bytes observed on the Core 1 audio stack (0 on single-core targets).
-pub fn audio_stack_free_low_water_bytes() -> usize {
-    #[cfg(all(target_os = "none", feature = "esp32s3"))]
-    {
-        s3::audio_stack_free_low_water_bytes()
-    }
-    #[cfg(not(all(target_os = "none", feature = "esp32s3")))]
-    {
-        0
-    }
-}
+#[cfg(target_os = "none")]
+pub type ActivePlatform = active_chip::ChipPlatform;
 
 /// Query the connected or configured Wi-Fi station SSID from the active chip's radio bindings.
 pub fn wifi_ssid() -> Option<intercom_core::domain::diagnostics::WifiSsid> {
-    #[cfg(all(target_os = "none", any(feature = "esp32c6", feature = "esp32s3")))]
+    #[cfg(target_os = "none")]
     {
-        #[cfg(feature = "esp32c6")]
-        use esp_wifi_sys_esp32c6::include as wifi_sys;
-        #[cfg(feature = "esp32s3")]
-        use esp_wifi_sys_esp32s3::include as wifi_sys;
+        use active_chip::board::wifi_sys;
 
         let mut record = core::mem::MaybeUninit::<wifi_sys::wifi_ap_record_t>::uninit();
         if unsafe { wifi_sys::esp_wifi_sta_get_ap_info(record.as_mut_ptr()) }
@@ -621,7 +219,7 @@ pub fn wifi_ssid() -> Option<intercom_core::domain::diagnostics::WifiSsid> {
 
 /// Query the active Wi-Fi station RSSI in dBm.
 pub fn wifi_rssi() -> Option<i8> {
-    #[cfg(all(target_os = "none", any(feature = "esp32c6", feature = "esp32s3")))]
+    #[cfg(target_os = "none")]
     {
         extern "C" {
             fn esp_wifi_sta_get_rssi(rssi: *mut i32) -> i32;

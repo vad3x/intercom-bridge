@@ -105,6 +105,11 @@ async fn main(spawner: Spawner) {
         custom_halt();
     }
 
+    // Log timestamps read the system timer, which the ESP32-S31 clocks only after init.
+    let wdt_reset = ActivePlatform::is_wdt_reset();
+    let (mut platform, platform_drivers) = ActivePlatform::init();
+    let peripherals = platform_drivers.peripherals;
+
     info!(
         "Smart Intercom v{} (build: {}, date: {}, rev: {})",
         version::SW_VER_STR,
@@ -113,9 +118,6 @@ async fn main(spawner: Spawner) {
         version::SW_VER
     );
 
-    let wdt_reset = ActivePlatform::is_wdt_reset();
-    let (mut platform, platform_drivers) = ActivePlatform::init();
-    let peripherals = platform_drivers.peripherals;
     let has_last_failure =
         edf_diag::record_boot_diagnostics(&IntercomFailureStore, &IntercomDiagContext, wdt_reset);
 
@@ -385,7 +387,7 @@ async fn main(spawner: Spawner) {
         has_last_failure,
     );
 
-    let audio_input_future = platform::run_bench_audio_input(&RX_AUDIO_CHANNEL);
+    let audio_input_future = platform::run_audio_input(&RX_AUDIO_CHANNEL);
 
     let webrtc_future = async {
         iface.wait_config_up().await;
@@ -409,7 +411,7 @@ async fn main(spawner: Spawner) {
         let media_future = embassy_futures::join::join(
             webrtc_engine.run(
                 iface.stack(),
-                platform::record_and_log_media_free_heap_bytes,
+                intercom_firmware::hardware_info::record_media_min_free_heap_bytes,
             ),
             refresh_ip,
         );

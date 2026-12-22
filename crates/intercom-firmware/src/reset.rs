@@ -8,8 +8,7 @@ use intercom_core::domain::policy::{RxPgaGain, TxDacGain};
 
 use intercom_core::ports::{IntercomReporter, LockState, ResetScope, SystemResetDriver};
 use log::info;
-use rs_matter::error::Error;
-use rs_matter::persist::{KvBlobStore, NETWORKS_KEY};
+use rs_matter::persist::{KvBlobStore, PersistError, NETWORKS_KEY};
 
 /// Partitioned KV blob store routing system settings (Wi-Fi networks, door duration, audio gains)
 /// to `system_store` and all Matter fabrics/credentials to `matter_store`.
@@ -32,7 +31,7 @@ impl<M, S> PartitionedKvBlobStore<M, S> {
 pub type PartitionedWifiStore<M, S> = PartitionedKvBlobStore<M, S>;
 
 impl<M: KvBlobStore, S: KvBlobStore> KvBlobStore for PartitionedKvBlobStore<M, S> {
-    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, Error> {
+    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, PersistError> {
         if is_system_key(key) {
             self.system_store.load(key, buf)
         } else {
@@ -40,7 +39,7 @@ impl<M: KvBlobStore, S: KvBlobStore> KvBlobStore for PartitionedKvBlobStore<M, S
         }
     }
 
-    fn store(&mut self, key: u16, data: &[u8], buf: &mut [u8]) -> Result<(), Error> {
+    fn store(&mut self, key: u16, data: &[u8], buf: &mut [u8]) -> Result<(), PersistError> {
         if is_system_key(key) {
             self.system_store.store(key, data, buf)
         } else {
@@ -48,7 +47,7 @@ impl<M: KvBlobStore, S: KvBlobStore> KvBlobStore for PartitionedKvBlobStore<M, S
         }
     }
 
-    fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), Error> {
+    fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), PersistError> {
         if is_system_key(key) {
             self.system_store.remove(key, buf)
         } else {

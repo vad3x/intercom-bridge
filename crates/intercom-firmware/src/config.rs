@@ -5,15 +5,12 @@
 
 use core::ops::Range;
 
+/// Values that differ between chips, from the active chip's folder.
+pub use crate::platform::active_chip::profile::{HEAP_SIZE, HW_VER_STR, OPUS_ENCODER_CONFIG};
+
 // ============================================================================
 // Device identity (Basic Information cluster)
 // ============================================================================
-
-/// Hardware version string.
-#[cfg(feature = "devkit")]
-pub const HW_VER_STR: &str = "2.0-devkit";
-#[cfg(not(feature = "devkit"))]
-pub const HW_VER_STR: &str = "2.0";
 
 /// Numeric hardware version derived from `HW_VER_STR`.
 pub const HW_VER: u16 = parse_version(HW_VER_STR) as u16;
@@ -29,14 +26,6 @@ pub const DEVICE_NAME: &str = "Smart Intercom";
 
 /// Canonical device type identifier used for telemetry and OTA target validation.
 pub const DEVICE_TYPE: &str = "intercom_bridge";
-
-/// Target-specific Opus encoder profile for outbound WebRTC Listen audio.
-#[cfg(feature = "esp32c6")]
-pub const OPUS_ENCODER_CONFIG: intercom_adapter_webrtc::opus::OpusEncoderConfig =
-    intercom_adapter_webrtc::opus::OpusEncoderConfig::C6_DEFAULT;
-#[cfg(any(feature = "esp32s3", feature = "esp32s31"))]
-pub const OPUS_ENCODER_CONFIG: intercom_adapter_webrtc::opus::OpusEncoderConfig =
-    intercom_adapter_webrtc::opus::OpusEncoderConfig::WIDEBAND_16KHZ;
 
 // ============================================================================
 // Flash persistence & Partition Layout (from partitions.csv)
@@ -112,18 +101,6 @@ pub const OFFLINE_RECOVERY_POLL_SECS: u64 = edf_core::offline_watchdog::DEFAULT_
 // Memory & Logging Configuration
 // ============================================================================
 
-/// Internal heap budget for the S3 profile; PSRAM supplies a separate external heap region.
-#[cfg(feature = "esp32s3")]
-pub const HEAP_SIZE: usize = crate::platform::s3::INTERNAL_HEAP_BYTES;
-
-/// C6 internal heap budget, balancing runtime allocations with the main task stack.
-///
-/// Reclaimed DRAM (`64 KiB`) is shared with `DtlsSrtpResources` (`~41 KiB`), so
-/// `132 KiB` gives `~91 KiB` effective heap while keeping `.stack >= 48,240` bytes
-/// (`~48.9 KiB`) for Opus Silk fixed-point pitch analysis.
-#[cfg(any(feature = "esp32c6", feature = "esp32s31"))]
-pub const HEAP_SIZE: usize = 128 * 1024;
-
 /// Diagnostic log history (2 KiB), leaving room for two HTTP sockets and audio.
 pub const LOG_BUFFER_CAPACITY: usize = 2048;
 
@@ -140,7 +117,8 @@ pub const HTTP_PORT: u16 = 8080;
 pub const HTTP_TARPIT_DELAY: Duration = Duration::from_secs(5);
 
 /// Timeout for waiting for the first byte of a new request.
-pub const HTTP_START_READ_TIMEOUT: Duration = Duration::from_secs(10);
+pub const HTTP_START_READ_TIMEOUT: Duration =
+    intercom_adapter_http::config::DEFAULT_START_READ_TIMEOUT;
 
 /// Timeout for waiting for the first byte of a persistent keep-alive request.
 pub const HTTP_PERSISTENT_START_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -237,7 +215,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn c6_memory_and_extra_sockets_match_upstream_embassy() {
+    fn matter_adapter_uses_no_removed_upstream_features() {
         let matter_cargo = include_str!("../../intercom-adapter-matter/Cargo.toml");
         assert!(
             !matter_cargo.contains("enet-extra-sockets-4"),
@@ -251,15 +229,6 @@ mod tests {
             !matter_cargo.contains("dhcpv4-hostname"),
             "intercom-adapter-matter/Cargo.toml must not reference rs-matter-embassy/dhcpv4-hostname"
         );
-
-        #[cfg(feature = "esp32c6")]
-        {
-            assert!(
-                HEAP_SIZE <= 132 * 1024,
-                "C6 HEAP_SIZE ({}) must not exceed 132 KiB so .stack stays >= 48_240 bytes",
-                HEAP_SIZE
-            );
-        }
     }
 
     #[test]
@@ -320,227 +289,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod pcb_v2_tests {
-    #[test]
-    fn firmware_identifies_pcb_v2() {
-        // Arrange
-        #[cfg(feature = "devkit")]
-        let expected_version = "2.0-devkit";
-        #[cfg(not(feature = "devkit"))]
-        let expected_version = "2.0";
-
-        // Act
-        let actual_version = super::HW_VER_STR;
-
-        // Assert
-        assert_eq!(actual_version, expected_version);
-    }
-}
-
-#[cfg(all(test, feature = "esp32s3"))]
-mod s3_layout_tests {
-    use super::{S3FlashLayout, S3Partition};
-
-    #[test]
-    fn s3_layout_matches_partition_table() {
-        // Arrange: fixtures mirror partitions.csv and partitions-4mb.csv.
-        let dual_bank = S3FlashLayout::dual_bank_8mb();
-        let factory_only = S3FlashLayout::factory_only_4mb();
-
-        // Act
-        let dual_valid = dual_bank.validate();
-        let factory_valid = factory_only.validate();
-
-        // Assert
-        assert!(dual_valid);
-        assert!(factory_valid);
-        assert!(dual_bank.ota_capable());
-        assert!(!factory_only.ota_capable());
-        assert_eq!(dual_bank.flash_bytes, 0x800000);
-        assert_eq!(
-            dual_bank.app_partitions[0],
-            Some(S3Partition {
-                offset: 0x020000,
-                size: 0x350000
-            })
-        );
-        assert_eq!(
-            dual_bank.app_partitions[1],
-            Some(S3Partition {
-                offset: 0x370000,
-                size: 0x350000
-            })
-        );
-        assert_eq!(
-            dual_bank.system_kvs,
-            S3Partition {
-                offset: 0x6c0000,
-                size: 0x2000
-            }
-        );
-        assert_eq!(
-            dual_bank.matter_kvs,
-            S3Partition {
-                offset: 0x6c2000,
-                size: 0x6000
-            }
-        );
-        assert_eq!(factory_only.flash_bytes, 0x400000);
-        assert_eq!(
-            factory_only.app_partitions[0],
-            Some(S3Partition {
-                offset: 0x020000,
-                size: 0x3b0000
-            })
-        );
-        assert_eq!(
-            factory_only.system_kvs,
-            S3Partition {
-                offset: 0x3d0000,
-                size: 0x2000
-            }
-        );
-        assert_eq!(
-            factory_only.matter_kvs,
-            S3Partition {
-                offset: 0x3d2000,
-                size: 0x6000
-            }
-        );
-    }
-}
-
 pub const AUDIO_RX_GAIN_KEY: u16 = 0x1002;
 pub const AUDIO_TX_GAIN_KEY: u16 = 0x1003;
-
-/// A flash partition's start and length in bytes.
-#[cfg(feature = "esp32s3")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct S3Partition {
-    pub offset: u32,
-    pub size: u32,
-}
-
-/// S3 flash geometry represented by the checked-in partition CSV profiles.
-#[cfg(feature = "esp32s3")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct S3FlashLayout {
-    pub flash_bytes: u32,
-    pub nvs: S3Partition,
-    pub ota_data: Option<S3Partition>,
-    pub app_partitions: [Option<S3Partition>; 2],
-    pub system_kvs: S3Partition,
-    pub matter_kvs: S3Partition,
-}
-
-#[cfg(feature = "esp32s3")]
-impl S3FlashLayout {
-    /// The current 8 MiB rollback-capable partition table.
-    pub const fn dual_bank_8mb() -> Self {
-        Self {
-            flash_bytes: 0x800000,
-            nvs: S3Partition {
-                offset: 0x9000,
-                size: 0x6000,
-            },
-            ota_data: Some(S3Partition {
-                offset: 0xf000,
-                size: 0x2000,
-            }),
-            app_partitions: [
-                Some(S3Partition {
-                    offset: 0x020000,
-                    size: 0x350000,
-                }),
-                Some(S3Partition {
-                    offset: 0x370000,
-                    size: 0x350000,
-                }),
-            ],
-            system_kvs: S3Partition {
-                offset: 0x6c0000,
-                size: 0x2000,
-            },
-            matter_kvs: S3Partition {
-                offset: 0x6c2000,
-                size: 0x6000,
-            },
-        }
-    }
-
-    /// The current 4 MiB factory-only recovery layout.
-    pub const fn factory_only_4mb() -> Self {
-        Self {
-            flash_bytes: 0x400000,
-            nvs: S3Partition {
-                offset: 0x9000,
-                size: 0x6000,
-            },
-            ota_data: None,
-            app_partitions: [
-                Some(S3Partition {
-                    offset: 0x020000,
-                    size: 0x3b0000,
-                }),
-                None,
-            ],
-            system_kvs: S3Partition {
-                offset: 0x3d0000,
-                size: 0x2000,
-            },
-            matter_kvs: S3Partition {
-                offset: 0x3d2000,
-                size: 0x6000,
-            },
-        }
-    }
-
-    /// Whether the profile has both OTA slots and an OTA metadata partition.
-    #[cfg(test)]
-    pub const fn ota_capable(&self) -> bool {
-        self.app_partitions[0].is_some()
-            && self.app_partitions[1].is_some()
-            && self.ota_data.is_some()
-    }
-
-    /// Ensure all defined partitions fit and do not overlap.
-    #[cfg(test)]
-    pub fn validate(&self) -> bool {
-        let mut partitions = [None; 6];
-        partitions[0] = Some(self.nvs);
-        partitions[1] = self.ota_data;
-        partitions[2] = self.app_partitions[0];
-        partitions[3] = self.app_partitions[1];
-        partitions[4] = Some(self.system_kvs);
-        partitions[5] = Some(self.matter_kvs);
-
-        for (index, partition) in partitions.iter().enumerate() {
-            let Some(partition) = partition else { continue };
-            let Some(end) = partition.offset.checked_add(partition.size) else {
-                return false;
-            };
-            if partition.size == 0 || end > self.flash_bytes {
-                return false;
-            }
-            for other in partitions.iter().skip(index + 1).flatten() {
-                let Some(other_end) = other.offset.checked_add(other.size) else {
-                    return false;
-                };
-                if partition.offset < other_end && other.offset < end {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-}
-
-/// Active S3 partition geometry selected by the release feature set.
-#[cfg(all(feature = "esp32s3", feature = "flash-4mb"))]
-pub const S3_ACTIVE_LAYOUT: S3FlashLayout = S3FlashLayout::factory_only_4mb();
-#[cfg(all(feature = "esp32s3", not(feature = "flash-4mb")))]
-pub const S3_ACTIVE_LAYOUT: S3FlashLayout = S3FlashLayout::dual_bank_8mb();
 
 #[cfg(test)]
 mod wifi_recovery_config {

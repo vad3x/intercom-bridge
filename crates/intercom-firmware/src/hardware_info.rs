@@ -3,56 +3,12 @@
 //! Queries runtime heap, bootloader active/valid slot, efuse MAC, timers,
 //! and Wi-Fi diagnostics via platform and ESP-IDF / esp-radio APIs.
 
-use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::blocking_mutex::Mutex;
 use intercom_core::domain::diagnostics::WifiSsid;
 use intercom_core::ports::diagnostics::HardwareInfoDriver;
 
 static CACHED_IPV4: AtomicU32 = AtomicU32::new(0);
-
-static MEDIA_RESOURCE_LOW_WATER: Mutex<CriticalSectionRawMutex, RefCell<MediaResourceLowWater>> =
-    Mutex::new(RefCell::new(MediaResourceLowWater {
-        min_internal_free_bytes: 0,
-        min_audio_stack_free_bytes: 0,
-        latest_psram_free_bytes: 0,
-        sampled: false,
-    }));
-
-/// Low-water measurements for media resources that are sampled independently.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MediaResourceLowWater {
-    /// Minimum free bytes in internal heap since the first observation.
-    pub min_internal_free_bytes: usize,
-    /// Minimum free bytes on the audio worker's stack since the first observation.
-    pub min_audio_stack_free_bytes: usize,
-    /// Most recently observed free PSRAM, which can fluctuate independently.
-    pub latest_psram_free_bytes: usize,
-    sampled: bool,
-}
-
-impl MediaResourceLowWater {
-    /// Incorporate one runtime sample without allowing transient PSRAM changes
-    /// to alter the internal-heap or worker-stack low-water marks.
-    pub fn observe(
-        &mut self,
-        internal_free_bytes: usize,
-        audio_stack_free_bytes: usize,
-        psram_free_bytes: usize,
-    ) {
-        if self.sampled {
-            self.min_internal_free_bytes = self.min_internal_free_bytes.min(internal_free_bytes);
-            self.min_audio_stack_free_bytes =
-                self.min_audio_stack_free_bytes.min(audio_stack_free_bytes);
-        } else {
-            self.min_internal_free_bytes = internal_free_bytes;
-            self.min_audio_stack_free_bytes = audio_stack_free_bytes;
-            self.sampled = true;
-        }
-        self.latest_psram_free_bytes = psram_free_bytes;
-    }
-}
+static MEDIA_MIN_FREE_HEAP_BYTES: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Concrete hardware information provider querying runtime heap, bootloader, efuse, and timers.
 pub struct FirmwareHardwareInfo;
@@ -62,22 +18,12 @@ impl FirmwareHardwareInfo {
     pub fn memory_info() -> intercom_adapter_http::MemorySnapshot {
         target_impl::memory_info()
     }
+}
 
-    /// Record one split-heap sample and the platform Core 1 stack watermark (0 on single-core).
-    pub fn record_media_resource_sample() -> MediaResourceLowWater {
-        let memory = Self::memory_info();
-        let audio_stack_free = crate::platform::audio_stack_free_low_water_bytes();
-
-        MEDIA_RESOURCE_LOW_WATER.lock(|measurement| {
-            let mut measurement = measurement.borrow_mut();
-            measurement.observe(
-                memory.internal.free_bytes,
-                audio_stack_free,
-                memory.psram.map_or(0, |psram| psram.free_bytes),
-            );
-            *measurement
-        })
-    }
+/// Sample the internal heap during a call and return the least free memory seen since boot.
+pub fn record_media_min_free_heap_bytes() -> u32 {
+    let free = FirmwareHardwareInfo::memory_info().internal.free_bytes;
+    record_low_water(&MEDIA_MIN_FREE_HEAP_BYTES, free)
 }
 
 impl HardwareInfoDriver for FirmwareHardwareInfo {
@@ -170,7 +116,7 @@ mod target_impl {
 
     pub fn free_heap_bytes() -> usize {
         // Report internal-RAM free bytes so `free_heap_bytes` matches `total_heap_bytes`
-        // (`config::HEAP_SIZE`) on targets with external PSRAM like ESP32-S3.
+        // (`config::HEAP_SIZE`) on targets with external PSRAM like ESP32-S31.
         let internal = memory_info().internal;
         if internal.total_bytes > 0 {
             internal.free_bytes
@@ -287,6 +233,11 @@ pub fn set_door_locked(locked: bool) {
     intercom_core::domain::diagnostics::update_door_locked(locked);
 }
 
+fn record_low_water(mark: &AtomicU32, sample: usize) -> u32 {
+    let sample = u32::try_from(sample).unwrap_or(u32::MAX);
+    mark.fetch_min(sample, Ordering::Relaxed).min(sample)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,19 +269,15 @@ mod tests {
     }
 
     #[test]
-    fn tracks_internal_heap_and_audio_stack_low_water() {
+    fn low_water_keeps_the_smallest_sample() {
         // Arrange
-        let mut measurement = MediaResourceLowWater::default();
+        let mark = AtomicU32::new(u32::MAX);
 
         // Act
-        measurement.observe(40_000, 20_000, 100_000);
-        measurement.observe(32_000, 18_000, 500_000);
-        measurement.observe(38_000, 24_000, 200_000);
+        let results = [40_000, 32_000, 38_000].map(|free| record_low_water(&mark, free));
 
         // Assert
-        assert_eq!(measurement.min_internal_free_bytes, 32_000);
-        assert_eq!(measurement.min_audio_stack_free_bytes, 18_000);
-        assert_eq!(measurement.latest_psram_free_bytes, 200_000);
+        assert_eq!(results, [40_000, 32_000, 32_000]);
     }
 
     #[test]

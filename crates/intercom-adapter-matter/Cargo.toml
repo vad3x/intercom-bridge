@@ -16,27 +16,18 @@ esp32c6 = [
     "esp-alloc/esp32c6",
     "rs-matter-embassy/trouble",
     "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
+    "rs-matter-embassy/large-buffers-4096",
 ]
 esp32s31 = [
     "esp-radio/esp32s31",
-    "esp-radio/wifi",
+    "esp-radio/ble",
+    "esp-radio/coex",
     "esp-hal/esp32s31",
     "esp-rtos/esp32s31",
     "esp-alloc/esp32s31",
-    "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
-]
-esp32s3 = [
-    "esp-radio/esp32s3",
-    "esp-radio/ble",
-    "esp-radio/coex",
-    "esp-hal/esp32s3",
-    "esp-rtos/esp32s3",
-    "esp-alloc/esp32s3",
     "rs-matter-embassy/trouble",
     "rs-matter-embassy/tcp",
-    "rs-matter/large-buffers-4096",
+    "rs-matter-embassy/large-buffers-4096",
 ]
 
 [dependencies]
@@ -56,7 +47,7 @@ tinyrlibc = { workspace = true, features = ["utoa", "strtoul"] }
 rand_core = "0.9"
 
 [target.'cfg(target_os = "none")'.dependencies]
-rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a2dd866d0497427d7111fbfc89cd4a1812c6f7d8", default-features = false, features = ["esp", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
+rs-matter-embassy = { git = "https://github.com/sysgrok/rs-matter-embassy", rev = "a53c51984a0c7331e002823c90a2ac8d711468eb", default-features = false, features = ["esp", "embassy-net", "log", "rustcrypto", "kv-blob-store-8192", "max-im-buffers-4"] }
 esp-radio = { workspace = true, default-features = false, features = ["log-04", "unstable"] }
 esp-hal = { workspace = true, features = ["log-04", "unstable"] }
 esp-rtos = { workspace = true, features = ["esp-radio", "embassy"] }
