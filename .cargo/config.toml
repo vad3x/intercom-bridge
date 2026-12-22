@@ -2,8 +2,11 @@
 target = "riscv32imac-unknown-none-elf"
 
 [env]
-CC_riscv32imac_unknown_none_elf = "/private/tmp/riscv32-esp-elf/bin/riscv32-esp-elf-gcc"
-AR_riscv32imac_unknown_none_elf = "/private/tmp/riscv32-esp-elf/bin/riscv32-esp-elf-ar"
+# mise.toml adds the ESP toolchain to PATH.
+CC_riscv32imac_unknown_none_elf = "riscv32-esp-elf-gcc"
+AR_riscv32imac_unknown_none_elf = "riscv32-esp-elf-ar"
+CC_riscv32imafc_unknown_none_elf = "riscv32-esp-elf-gcc"
+AR_riscv32imafc_unknown_none_elf = "riscv32-esp-elf-ar"
 # Match the hard-float ABI that rustc uses for this target.
 CFLAGS_riscv32imafc_unknown_none_elf = "-march=rv32imafc_zicsr_zifencei -mabi=ilp32f"
 
