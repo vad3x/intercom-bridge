@@ -58,7 +58,7 @@ impl<M: KvBlobStore, S: KvBlobStore> KvBlobStore for PartitionedKvBlobStore<M, S
 
 /// Load half-dB gain settings, defaulting each missing or invalid value independently.
 pub fn load_audio_gains<S: KvBlobStore>(store: &mut S) -> (RxPgaGain, TxDacGain) {
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     let rx = match store.load(crate::config::AUDIO_RX_GAIN_KEY, &mut buf) {
         Ok(Some(slice)) if !slice.is_empty() => RxPgaGain::try_new(slice[0]).unwrap_or_default(),
         _ => RxPgaGain::default(),
@@ -78,7 +78,7 @@ pub fn save_audio_gains<S: KvBlobStore>(
     rx: RxPgaGain,
     tx: TxDacGain,
 ) -> Result<(), ()> {
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     store
         .store(crate::config::AUDIO_RX_GAIN_KEY, &[rx.half_db()], &mut buf)
         .map_err(|_| ())?;
@@ -101,7 +101,7 @@ pub fn persist_audio_gains(rx: RxPgaGain, tx: TxDacGain) {
 /// Falls back to [`intercom_core::config::DEFAULT_DOOR_UNLOCK_DURATION_SEC`] if the key
 /// is missing, corrupted, or outside domain valid bounds [1, 30].
 pub fn load_door_duration<S: KvBlobStore>(store: &mut S) -> u32 {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     match store.load(crate::config::DOOR_DURATION_KEY, &mut buf) {
         Ok(Some(slice)) if slice.len() >= 4 => {
             let val = u32::from_le_bytes(slice[..4].try_into().unwrap());
@@ -119,7 +119,7 @@ pub fn load_door_duration<S: KvBlobStore>(store: &mut S) -> u32 {
 ///
 /// Clamps duration to domain valid bounds [1, 30] before persisting.
 pub fn save_door_duration<S: KvBlobStore>(store: &mut S, duration_sec: u32) -> Result<(), ()> {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; SYSTEM_KV_BUF_LEN];
     let clamped = intercom_core::config::clamp_door_unlock_duration(duration_sec);
     let bytes = clamped.to_le_bytes();
     store
@@ -309,6 +309,13 @@ mod kv_backend {
     }
 }
 
+/// Buffer size for any access to the system partition.
+///
+/// The flash store reads neighboring records into the caller's buffer, so it must hold the
+/// largest record in the partition (a 512-byte failure summary plus its key), not just the
+/// value being accessed. A smaller one makes loads fail and settings fall back to defaults.
+const SYSTEM_KV_BUF_LEN: usize = 1024;
+
 fn is_system_key(key: u16) -> bool {
     key == NETWORKS_KEY
         || key == crate::config::DOOR_DURATION_KEY
@@ -330,7 +337,7 @@ impl FailureStore for IntercomFailureStore {
             let system_flash = kv_backend::ActiveFlash::new(crate::config::SYSTEM_KVS_RANGE);
             let mut store =
                 kv_backend::SeqMapKvBlobStore::new(system_flash, crate::config::SYSTEM_KVS_RANGE);
-            let mut scratch = [0u8; 1024];
+            let mut scratch = [0u8; SYSTEM_KV_BUF_LEN];
             let bytes = summary.as_bytes();
             let max_len = bytes.len().min(512);
             let mut end = max_len;
@@ -372,7 +379,7 @@ impl FailureStore for IntercomFailureStore {
             let system_flash = kv_backend::ActiveFlash::new(crate::config::SYSTEM_KVS_RANGE);
             let mut store =
                 kv_backend::SeqMapKvBlobStore::new(system_flash, crate::config::SYSTEM_KVS_RANGE);
-            let mut scratch = [0u8; 1024];
+            let mut scratch = [0u8; SYSTEM_KV_BUF_LEN];
             store
                 .remove(LAST_FAILURE_KEY, &mut scratch)
                 .map_err(|_| FailureStoreError)?;
