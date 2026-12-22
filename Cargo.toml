@@ -70,8 +70,8 @@ tinyrlibc = { version = "=0.5.1", default-features = false }
 [patch.crates-io]
 # esp-hal 1.3 support, not on crates.io yet
 esp-hal-smartled = { git = "https://github.com/esp-rs/esp-hal-community", rev = "0bac6e5b5410369d6bd63e7a270efdd834670db4" }
-rs-matter = { path = "../rs-matter/rs-matter" }
-rs-matter-stack = { path = "../rs-matter/rs-matter-stack" }
+rs-matter = { git = "https://github.com/project-chip/rs-matter", rev = "8d63df8e46c7c615b0b64faeba5ebf58927fa112" }
+rs-matter-stack = { git = "https://github.com/project-chip/rs-matter", rev = "8d63df8e46c7c615b0b64faeba5ebf58927fa112" }
 embassy-net = { git = "https://github.com/embassy-rs/embassy", rev = "cc6ca368231df700997ba2d60bf0878595fb09d2" }
 embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "cc6ca368231df700997ba2d60bf0878595fb09d2" }
 embassy-time-driver = { git = "https://github.com/embassy-rs/embassy", rev = "cc6ca368231df700997ba2d60bf0878595fb09d2" }

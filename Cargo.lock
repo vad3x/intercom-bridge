@@ -3926,6 +3926,7 @@ dependencies = [
 [[package]]
 name = "rs-matter"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "bitflags 2.13.2",
  "log",
@@ -3953,6 +3954,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-bdx"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "num",
@@ -3965,6 +3967,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-cert"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "der",
  "log",
@@ -3980,6 +3983,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-codegen"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "convert_case 0.6.0",
  "miette",
@@ -3998,6 +4002,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-crypto"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "aes 0.9.3",
  "ccm",
@@ -4025,6 +4030,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-dm"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -4052,6 +4058,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-dm-clusters"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "bitflags 2.13.2",
  "rs-matter-codegen",
@@ -4065,6 +4072,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-dm-core"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "cfg-if",
  "either",
@@ -4116,6 +4124,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-im"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "rs-matter-crypto",
@@ -4131,6 +4140,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-im-core"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "num",
@@ -4144,6 +4154,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-macros"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4154,6 +4165,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-node"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "rand_core 0.10.1",
@@ -4172,6 +4184,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-node-core"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -4191,6 +4204,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-onboard"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "rs-matter-cert",
@@ -4207,6 +4221,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-pairing"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "qrcodegen-no-heap",
@@ -4219,6 +4234,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-respond"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "rs-matter-bdx",
@@ -4233,6 +4249,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-sc"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "num",
@@ -4251,6 +4268,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-stack"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "cfg-if",
  "log",
@@ -4271,6 +4289,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-tlv"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "log",
  "num",
@@ -4284,6 +4303,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-transport"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -4307,6 +4327,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-utils"
 version = "0.5.1"
+source = "git+https://github.com/project-chip/rs-matter?rev=8d63df8e46c7c615b0b64faeba5ebf58927fa112#8d63df8e46c7c615b0b64faeba5ebf58927fa112"
 dependencies = [
  "bitflags 2.13.2",
  "critical-section",
