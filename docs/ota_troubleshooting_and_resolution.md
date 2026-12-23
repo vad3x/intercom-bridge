@@ -128,7 +128,7 @@ The chip exits download mode and executes the 2nd-stage bootloader normally.
 
 ---
 
-## 6. How Dual-Bank Fail-Safe OTA Works (Zero-Brick Guarantee)
+## 6. How Dual-Bank OTA and Rollback Work
 
 Now that `intercom-adapter-ota` is running on `ota_1`:
 
@@ -145,4 +145,4 @@ Flash Layout (8 MB):
 3. **Pre-Commit Ed25519 Verification:** Signature is verified over the entire payload *before* touching `otadata`. If invalid, `ota_0` is discarded; system continues running.
 4. **Bootloader Handoff:** `otadata` writes `seq=3`, `state=New` (`0x0`) to boot `ota_0`.
 5. **Self-Validation:** When the new firmware boots and establishes network connectivity, it calls `mark_running_slot_valid()`, transitioning to `Valid` (`0x2`).
-6. **Automatic Fallback:** If the new image panics or watchdogs before validation, the bootloader automatically reverts to `ota_1` on the subsequent reset.
+6. **Automatic Fallback:** If the new image restarts before validation, its own startup check marks it aborted and restarts into `ota_1`. The bootloader that `espflash` installs does not do this.

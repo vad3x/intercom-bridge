@@ -109,6 +109,12 @@ mod firmware {
             custom_halt();
         }
 
+        // Keep this first: a crash before it cannot be rolled back.
+        edf_ota::bootloader::roll_back_failed_update(
+            |message| esp_println::println!("{message}"),
+            ActivePlatform::software_reset,
+        );
+
         info!(
             "Smart Intercom v{} (build: {}, date: {}, rev: {})",
             version::SW_VER_STR,

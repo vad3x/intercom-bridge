@@ -19,7 +19,7 @@ For Rust and Cargo commands, use `mise`. The repositories pin Rust 1.100.1 and B
 - **HAL:** `esp-hal` + `esp-radio` (WiFi/BLE)
 - **Matter:** `rs-matter` + `rs-matter-embassy` (bare-metal Matter over WiFi)
 - **Protocol:** Matter over WiFi (BLE for commissioning)
-- **OTA Updates:** HTTP streaming over Wi-Fi (port 8080) with Ed25519 signature verification and dual-bank bootloader rollback
+- **OTA Updates:** HTTP streaming over Wi-Fi (port 8080) with Ed25519 signature verification and dual-bank rollback
 - **Web Dashboard:** Embedded HTTP server (port 8080) serving pre-gzipped Solid.js + DaisyUI + Tailwind SPA and REST API
 
 ## Git Worktrees
@@ -185,11 +185,12 @@ The ESP32-C6-WROOM-1-N8 has 8 MB flash partitioned into two active app slots:
 ```
 
 **Fail-Safe Rollback Behavior:**
-- **Zero-brick guarantee:** Updates are streamed exclusively into the *inactive* slot (`ota_0` or `ota_1`). The currently running firmware slot is never touched during the update.
+- **Updates never touch the running slot:** they are streamed only into the *inactive* slot (`ota_0` or `ota_1`).
 - **Cryptographic verification before commit:** The entire binary is verified with Ed25519 before updating `otadata`. If the signature, magic bytes, or size are invalid, the flash slot is marked invalid and the running system continues uninterrupted without rebooting.
-- **Bootloader rollback watchdog:** After verification, `otadata` writes `ESP_OTA_IMG_NEW` (`0x0`) with an incremented sequence number and reboots. Upon boot, the 2nd-stage ESP-IDF bootloader sets the state to `ESP_OTA_IMG_PENDING_VERIFY` (`0x1`).
-- **Self-validation:** Once hardware, Wi-Fi, and the network stack are operational in `intercom-firmware/src/main.rs`, the new firmware calls `intercom_adapter_ota::bootloader::mark_running_slot_valid()`, transitioning state to `ESP_OTA_IMG_VALID` (`0x2`) and cancelling the rollback watchdog.
-- **Automatic fallback:** If the new firmware crashes, encounters a boot loop, or watchdogs before reaching operational stability, the bootloader automatically rolls back to the previous valid slot on the subsequent reset.
+- **Rollback runs in the firmware, not the bootloader:** `espflash` installs an ESP-IDF bootloader with rollback disabled. `edf_ota::bootloader::roll_back_failed_update()` must stay the first step in `main` after the logger. The first start of an update sets `PENDING_VERIFY` (`0x1`).
+- **Self-validation:** once Wi-Fi is up and stable for 5 s, `confirm_slot_when_ready()` sets `VALID` (`0x2`).
+- **Automatic fallback:** if the update restarts for any reason before it is confirmed (crash, freeze, power loss), it is marked `ABORTED` (`0x4`) and the previous slot starts. The hardware watchdog starts in `PlatformDriver::init()`, so a freeze restarts the chip after 30 s.
+- **Not covered:** a failure before `main` starts needs recovery over USB.
 
 
 ## Project Structure
@@ -377,7 +378,7 @@ pub const CLUSTER: Cluster<'static> = occupancy_sensing::FULL_CLUSTER
 
 ### Over-The-Air (OTA) Firmware Updates & Fail-Safe Dual-Bank Flash
 
-The OTA architecture provides secure, wireless firmware updates over the local Wi-Fi network with zero risk of bricking:
+The OTA architecture provides secure, wireless firmware updates over the local Wi-Fi network with rollback if an update fails to start:
 
 - **Zero-Allocation Async HTTP Server (`OtaServer`)**:
   - Binds dedicated TCP port 8080 over Embassy networking (`embassy-net`).
@@ -398,9 +399,9 @@ The OTA architecture provides secure, wireless firmware updates over the local W
 - **Dual-Bank Fail-Safe Bootloader State Machine (`OtaBootloader`)**:
   - Leverages standard ESP-IDF 2nd-stage bootloader dual-bank partition structure (`otadata`).
   - Increments active sequence counter and commits status `ESP_OTA_IMG_NEW` (`0x00000000`) with CRC-32 checksum protection.
-  - On reboot, the bootloader transitions the slot to `ESP_OTA_IMG_PENDING_VERIFY` (`0x00000001`).
+  - On the first start, the firmware itself sets `ESP_OTA_IMG_PENDING_VERIFY` (`0x00000001`) through `roll_back_failed_update()`.
   - Once hardware, Wi-Fi, and the network stack are operational, `intercom_adapter_ota::bootloader::mark_running_slot_valid()` marks the slot `ESP_OTA_IMG_VALID` (`0x00000002`).
-  - If the new image crashes, reboots unexpectedly, or encounters a watchdog panic before reaching operational state, the bootloader automatically rolls back to the previously functioning slot on the subsequent reset.
+  - If the new image restarts before it is confirmed, `roll_back_failed_update()` marks it aborted and restarts into the previous slot.
 
 - **Priority Preemption & Lifecycle Coordination**:
   - OTA update activity does not block real-time interrupts or access control operations; door strikes and optocoupler events continue to take precedence.
