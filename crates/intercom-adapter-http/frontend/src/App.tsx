@@ -2,7 +2,6 @@ import {
   Badge,
   DashboardShell,
   type EcosystemStrategy,
-  LastFailureCard,
   MatterEcosystemPanel,
   Toast,
 } from '@embedded-device-foundation/dashboard-core';
@@ -178,22 +177,15 @@ export function App() {
         </Badge>
       }
       controlTab={
-        <div class="space-y-4">
-          <IntercomControls
-            doorLocked={store.status()?.device.state.door_locked}
-            doorUnlockDurationSec={store.doorUnlockDurationSec()}
-            isUnlocking={store.isUnlocking()}
-            isRinging={store.isRinging()}
-            onUnlock={handleUnlock}
-            onRing={handleRing}
-            onDurationChange={handleDurationChange}
-          />
-          <LastFailureCard
-            lastFailure={lastFailure()}
-            isClearingFailure={isClearingFailure()}
-            onClearLastFailure={handleClearLastFailure}
-          />
-        </div>
+        <IntercomControls
+          doorLocked={store.status()?.device.state.door_locked}
+          doorUnlockDurationSec={store.doorUnlockDurationSec()}
+          isUnlocking={store.isUnlocking()}
+          isRinging={store.isRinging()}
+          onUnlock={handleUnlock}
+          onRing={handleRing}
+          onDurationChange={handleDurationChange}
+        />
       }
       status={store.status()}
       themeStorageKey="intercom_theme"
@@ -202,6 +194,9 @@ export function App() {
       loadLogs={fetchLogs}
       onReboot={handleReboot}
       onFactoryReset={handleFactoryReset}
+      lastFailure={lastFailure()}
+      isClearingFailure={isClearingFailure()}
+      onClearLastFailure={handleClearLastFailure}
       toast={<Toast message={toastMsg()} type={toastType()} />}
     />
   );
